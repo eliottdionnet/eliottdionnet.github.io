@@ -33,7 +33,7 @@ coefficient de diffusion ([section 2](#sec-r-dt)) et la courbure du signal quand
 compartiments coexistent ([section 3](#sec-r-compartiments)). La [section 4](#sec-r-applications)
 les applique à l'AVC et au grade des gliomes. Chaque partie
 se termine par un petit exercice, à faire dans une figure interactive qui vérifie les
-réponses, prédisez toujours avant de manipuler, c'est l'écart entre ce que l'on attendait et ce
+réponses. Prédisez toujours avant de manipuler, car c'est l'écart entre ce que l'on attendait et ce
 que l'on voit qui fait comprendre. Des [exercices de synthèse](#sec-r-exercices) mélangent les
 parties à la fin du chapitre. Les démonstrations sont rassemblées dans les annexes A à C. L'annexe C présente aussi l'espace
 des $q$, qui lit la forme des pores dans le signal, mais demande des gradients hors de portée d'une
@@ -80,13 +80,13 @@ lecture. *Source : figure interactive `figures/classe-chante.html`.*
 Les yeux bandés, on n'entend que la classe entière, comme l'IRM n'entend que le voxel entier. Un
 élève resté sur place retrouve exactement son aiguille de départ, un élève qui s'est déplacé chante
 de nouveau la bonne note, mais à contretemps des autres, et d'autant plus qu'il est allé loin. Le rapport des volumes $S/S_0$ ne dépend plus du nombre
-d'élèves, seulement de leurs déplacements, c'est l'ADC. Plus la salle est encombrée, moins les
+d'élèves, seulement de leurs déplacements, et c'est lui qui donne l'ADC. Plus la salle est encombrée, moins les
 élèves vont loin, plus le chœur reste juste, et plus l'ADC est faible. Dans un tissu, les tables
-sont les cellules, et l'AVC les fait gonfler, il y a autant d'eau, mais moins de place pour
+sont les cellules, et l'AVC les fait gonfler. Il y a autant d'eau, mais moins de place pour
 bouger.
 
-La carte d'ADC résume ainsi la diffusion par un seul nombre, mesuré à un seul temps de diffusion,
-c'est un excellent détecteur de changement, mais elle ne dit pas ce qui a changé. L'imagerie de la microstructure fait varier
+La carte d'ADC résume ainsi la diffusion par un seul nombre, mesuré à un seul temps de diffusion.
+C'est un excellent détecteur de changement, mais elle ne dit pas ce qui a changé. L'imagerie de la microstructure fait varier
 ce que la carte d'ADC tient fixe, le temps de diffusion ou la valeur de $q$, puis ajuste un modèle
 dont les paramètres ont des unités physiques : une taille en µm, une surface de membrane, un
 temps d'échange.
@@ -120,7 +120,7 @@ peu freinée par le cytoplasme, encombré de protéines et de filaments, avant m
 membrane.
 :::
 
-Tout se joue entre la taille $a$ des compartiments, et la distance que parcourt
+Tout se joue entre la taille $a$ des compartiments et la distance que parcourt
 une molécule pendant la mesure, la longueur de diffusion
 
 ```{math}
@@ -128,14 +128,14 @@ une molécule pendant la mesure, la longueur de diffusion
 \ell_D = \sqrt{2\,D_0\,t}
 ```
 
-Pour une eau intracellulaire ($D_0 = 2$ µm²/ms), $\ell_D$ vaut 2 µm en 1 ms et 13 µm en 40 ms, exactement la taille d'une cellule. 
+Pour une eau intracellulaire ($D_0 = 2$ µm²/ms), $\ell_D$ vaut 2 µm en 1 ms et 13 µm en 40 ms, de l'ordre de la taille d'une cellule.
 
 ### Exercice
 
 **Exercice 1 — La classe qui chante**
 
-a. Avant de lancer la @fig-r-classe, prédisez dans quelle salle le chœur sera-t-il le plus juste à
-la fin ? Dans laquelle l'ADC sera-t-il le plus grand ?
+a. Avant de lancer la @fig-r-classe, prédisez dans quelle salle le chœur sera le plus juste à
+la fin. Dans laquelle l'ADC sera-t-il le plus grand ?
 
 b. Lancez les trois salles et vérifiez. Pourquoi le signal et l'ADC varient-ils en sens inverse ?
 
@@ -146,7 +146,7 @@ lésion d'un AVC apparaît-elle claire ou sombre ? Et sur la carte d'ADC ?
 a. Le chœur reste le plus juste dans la salle encombrée ($S/S_0 = 0{,}55$), parce que les élèves y
 vont le moins loin. L'ADC est le plus grand dans la salle vide.
 
-b. L'ADC se calcule à partir de la *perte* de signal, $\text{ADC} = \ln(S_0/S)/b$ : moins il reste
+b. L'ADC se calcule à partir de la perte de signal, $\text{ADC} = \ln(S_0/S)/b$ : moins il reste
 de signal, plus les élèves ont bougé, et plus l'ADC est grand.
 
 c. Eau libre = salle vide, tissu sain = salle avec tables, AVC = salle encombrée. Dans l'AVC, le
@@ -215,8 +215,9 @@ montre $D(t)$ dans le tissu simulé de la @fig-r-tissu. *Source : figure interac
 :::
 
 **Aux temps courts**, seules les molécules parties à moins de $\ell_D$ d'une paroi l'ont
-rencontrée. Leur proportion est celle de la surface des membranes rapportée au volume, $S/V$, et
-$D$ baisse comme $\sqrt t$ {cite:p}`mitra1992` ([annexe A](#sec-a-forme)) :
+rencontrée. Leur proportion vaut environ $(S/V)\,\ell_D$, la surface des membranes par unité de
+volume multipliée par la longueur de diffusion. Elle grandit comme $\sqrt t$, et $D$ s'écarte de
+$D_0$ de la même façon {cite:p}`mitra1992` ([annexe A](#sec-a-forme)) :
 
 ```{math}
 :label: eq-r-court
@@ -227,7 +228,7 @@ où $d$ est la dimension de l'espace (1 pour deux parois, 3 pour une cellule). S
 la forme des cellules, la pente donne la surface de leurs membranes.
 
 **Aux temps longs, dans un pore fermé**, chaque molécule a exploré tout le compartiment : son
-déplacement plafonne à $a^2/6$ entre deux parois, et
+déplacement quadratique moyen plafonne à $a^2/6$ entre deux parois, et
 
 ```{math}
 :label: eq-r-plafond
@@ -260,7 +261,7 @@ L'IRM ne mesure pas directement un déplacement. Pendant un lobe de gradient, l'
 chaque molécule tourne, comme une aiguille, à une vitesse proportionnelle à sa position, dans un
 sens d'un côté du pore, dans l'autre sens de l'autre côté. Le second lobe la fait tourner en sens
 inverse. Une molécule immobile retrouve donc son angle de départ, et une molécule qui s'est déplacée
-garde un angle proportionnel à son déplacement. Le signal est la somme de toutes les aiguilles donc
+garde un angle proportionnel à son déplacement. Le signal est la somme de toutes les aiguilles, donc
 plus elles sont dispersées, plus il est faible, et plus l'ADC est grand.
 
 :::{iframe} /figures/sequence-phase.html
@@ -493,8 +494,8 @@ baisse quand le temps de diffusion $\Delta$ augmente. Avec $\tau_{ex}$ le temps 
 K(\Delta) \approx K_0\;\frac{2\,\big(u - 1 + e^{-u}\big)}{u^2},\qquad u = \frac{\Delta}{\tau_{ex}}
 ```
 
-En mesurant $K$ à plusieurs $\Delta$, on obtient $\tau_{ex}$, donc la perméabilité des membranes
-([annexe C](#sec-c-echange)).
+En mesurant $K$ à plusieurs $\Delta$, on obtient $\tau_{ex}$, puis, avec la taille des cellules, la
+perméabilité des membranes ([annexe C](#sec-c-echange)).
 
 ### Ajustement des données
 
@@ -621,7 +622,7 @@ a. A vaut $K = +1{,}6$, ce sont deux compartiments, avec des queues plus lourdes
 B vaut $K = -0{,}6$, c'est un pore fermé, dont la répartition s'arrête net. C vaut $K = 0$, c'est
 l'eau libre, une gaussienne.
 
-b. Par exemple $f = 50$ %, $D = 1{,}25$ et $0{,}35$ µm²/ms. Il existe une infinité de solutions,
+b. Par exemple $f = 50$ %, $D = 1{,}26$ et $0{,}34$ µm²/ms. Il existe une infinité de solutions,
 car deux nombres ne fixent pas trois paramètres. Un mélange ne donne jamais $K < 0$, puisque
 $K = 3\,\text{Var}(D)/\langle D\rangle^2 \ge 0$. Seule la restriction rend $K$ négatif.
 :::
@@ -668,7 +669,7 @@ cytotoxique, l'eau passe de l'espace extracellulaire aux cellules sans que sa qu
 T1 et T2 ne bougent pas. L'ADC, lui, mesure à quel point l'eau peut bouger, et il chute dès les
 premières minutes. Quelques heures plus tard, la barrière hémato-encéphalique cède et de l'eau entre
 dans le tissu (œdème vasogénique). T2 s'allonge alors, et la lésion apparaît en T2. Une lésion
-visible en diffusion mais pas encore en T2 date donc l'AVC de moins de 4 h 30 environ, la fenêtre de
+visible en diffusion mais pas encore en T2 date donc probablement l'AVC de moins de 4 h 30 environ, la fenêtre de
 la thrombolyse {cite:p}`thomalla2011`. En pratique, on la cherche en FLAIR, un T2 où le LCR est
 éteint. Le T1 reste le moins sensible. L'allongement de T1 assombrit la lésion, mais l'eau en plus
 l'éclaircit, et les deux effets se compensent en partie.
@@ -771,8 +772,8 @@ montre pourquoi deux tumeurs de même ADC peuvent avoir des kurtosis très diff�
   - —
 * - 2, la dépendance au temps
   - montre que c'est la géométrie qui change, et non la viscosité
-  - la taille et la densité des cellules d'une tumeur {cite:p}`jiang2017`, le modèle VERDICT de la
-    prostate {cite:p}`panagiotaki2014`
+  - la taille et la densité des cellules d'une tumeur {cite:p}`jiang2017`, aussi estimées par le modèle
+    VERDICT avec le volume des vaisseaux {cite:p}`panagiotaki2014`
 * - 3, kurtosis et échange
   - montre que la lésion devient plus hétérogène {cite:p}`hui2012`
   - le grade des gliomes {cite:p}`vancauter2012`, les modèles de la substance blanche où les axones
@@ -1050,5 +1051,6 @@ c. $d_c = 6/(S/V) = 6/0{,}39 \approx 15$ µm.
 d. Moins de cellules, c'est moins de membranes par unité de volume, donc la surface baisse et l'eau
 bouge plus librement. L'ADC clinique augmente. Ce changement de microstructure apparaît en quelques
 jours, alors que la taille de la tumeur ne diminue souvent qu'après plusieurs semaines. C'est ce qui
-fait de la diffusion un marqueur précoce de la réponse au traitement {cite:p}`jiang2017`.
+fait de la diffusion un marqueur précoce de la réponse au traitement, et ce qui motive les méthodes qui mesurent la
+taille et la densité des cellules d'une tumeur {cite:p}`jiang2017`.
 :::

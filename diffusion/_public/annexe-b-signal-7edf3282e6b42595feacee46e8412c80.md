@@ -179,7 +179,7 @@ $5{,}331$, $8{,}536$…). Avec $\alpha_m = x_m/R$, on obtient la formule de van 
 ```
 
 Ces deux formules ont été vérifiées par une simulation de Monte-Carlo, avec un écart de quelques
-pour cent.
+pour cent. La @fig-r-gpa montre l'ADC qu'elles prédisent, selon $\Delta$ et selon la taille du pore.
 
 :::{iframe} /figures/gpa-adc.html
 :label: fig-r-gpa

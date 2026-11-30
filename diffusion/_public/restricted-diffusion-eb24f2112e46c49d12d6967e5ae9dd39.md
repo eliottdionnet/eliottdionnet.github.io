@@ -78,8 +78,8 @@ the sound during playback. *Source: interactive figure `figures/classe-chante.ht
 Blindfolded, we only hear the whole class, just as MRI only hears the whole voxel. A student who
 stayed in place gets back exactly to their starting needle. A student who moved sings the right
 note again, but out of time with the others, and the more so the further they went. The ratio of
-the volumes $S/S_0$ no longer depends on the number of students, only on how far they moved: this
-is the ADC. The more crowded the room, the less far the students go, the more in tune the choir
+the volumes $S/S_0$ no longer depends on the number of students, only on how far they moved, and it
+is what gives the ADC. The more crowded the room, the less far the students go, the more in tune the choir
 stays, and the lower the ADC. In a tissue, the tables are the cells, and a stroke makes them
 swell: there is as much water, but less room to move.
 
@@ -123,7 +123,7 @@ travels during the measurement, the diffusion length
 \ell_D = \sqrt{2\,D_0\,t}
 ```
 
-For intracellular water ($D_0 = 2$ µm²/ms), $\ell_D$ is 2 µm in 1 ms and 13 µm in 40 ms, exactly
+For intracellular water ($D_0 = 2$ µm²/ms), $\ell_D$ is 2 µm in 1 ms and 13 µm in 40 ms, about
 the size of a cell.
 
 ### Exercise
@@ -209,8 +209,9 @@ simulated tissue of @fig-r-tissu-en. *Source: interactive figure `figures/dt-reg
 :::
 
 **At short times**, only the molecules that started less than $\ell_D$ from a wall have met it.
-Their proportion is set by the membrane surface per unit volume, $S/V$, and $D$ decreases as
-$\sqrt t$ {cite:p}`mitra1992` ([appendix A](#sec-a-forme-en)):
+Their proportion is about $(S/V)\,\ell_D$, the membrane surface per unit volume times the diffusion
+length. It grows as $\sqrt t$, and $D$ departs from $D_0$ in the same way {cite:p}`mitra1992`
+([appendix A](#sec-a-forme-en)):
 
 ```{math}
 :label: eq-r-court-en
@@ -221,7 +222,7 @@ where $d$ is the dimension of space (1 for two walls, 3 for a cell). Without kno
 the shape of the cells, the slope gives the surface of their membranes.
 
 **At long times, in a closed pore**, each molecule has explored the whole compartment. Its
-displacement levels off at $a^2/6$ between two walls, and
+mean squared displacement levels off at $a^2/6$ between two walls, and
 
 ```{math}
 :label: eq-r-plafond-en
@@ -483,8 +484,8 @@ the diffusion time $\Delta$ increases. With $\tau_{ex}$ the exchange time {cite:
 K(\Delta) \approx K_0\;\frac{2\,\big(u - 1 + e^{-u}\big)}{u^2},\qquad u = \frac{\Delta}{\tau_{ex}}
 ```
 
-Measuring $K$ at several $\Delta$ gives $\tau_{ex}$, hence the permeability of the membranes
-([appendix C](#sec-c-echange-en)).
+Measuring $K$ at several $\Delta$ gives $\tau_{ex}$, then, with the size of the cells, the
+permeability of the membranes ([appendix C](#sec-c-echange-en)).
 
 ### Data fitting
 
@@ -610,7 +611,7 @@ set. *Source: interactive figure `figures/ex-kurtosis.html`.*
 a. A has $K = +1.6$: two compartments, with heavier tails than the Gaussian. B has $K = -0.6$: a
 closed pore, whose distribution stops abruptly. C has $K = 0$: free water, a Gaussian.
 
-b. For example $f = 50$%, $D = 1.25$ and $0.35$ µm²/ms. There are infinitely many solutions, since
+b. For example $f = 50$%, $D = 1.26$ and $0.34$ µm²/ms. There are infinitely many solutions, since
 two numbers do not fix three parameters. A mixture never gives $K < 0$, since
 $K = 3\,\text{Var}(D)/\langle D\rangle^2 \ge 0$. Only restriction makes $K$ negative.
 :::
@@ -657,7 +658,7 @@ the extracellular space into the cells without its amount changing, so T1 and T2
 ADC, on the other hand, measures how freely water can move, and it drops within the first minutes.
 A few hours later, the blood-brain barrier gives way and water enters the tissue (vasogenic edema).
 T2 then gets longer, and the lesion appears in T2. A lesion visible in diffusion but not yet in T2
-therefore dates the stroke to less than about 4.5 h, the thrombolysis window
+therefore probably dates the stroke to less than about 4.5 h, the thrombolysis window
 {cite:p}`thomalla2011`. In practice, it is looked for in FLAIR, a T2 image in which the CSF is
 nulled. T1 remains the least sensitive. The longer T1 darkens the lesion, but the extra water
 brightens it, and the two effects partly cancel.
@@ -759,8 +760,8 @@ shows why two tumours with the same ADC can have very different kurtosis.
   - —
 * - 2, time dependence
   - shows that the geometry changes, not the viscosity
-  - the size and density of tumour cells {cite:p}`jiang2017`, the VERDICT model of the prostate
-    {cite:p}`panagiotaki2014`
+  - the size and density of tumour cells {cite:p}`jiang2017`, also estimated by the VERDICT
+    model together with the volume of the vessels {cite:p}`panagiotaki2014`
 * - 3, kurtosis and exchange
   - shows that the lesion becomes more heterogeneous {cite:p}`hui2012`
   - glioma grading {cite:p}`vancauter2012`, white matter models in which axons are sticks
@@ -1036,5 +1037,6 @@ c. $d_c = 6/(S/V) = 6/0.39 \approx 15$ µm.
 d. Fewer cells means fewer membranes per unit volume, so the surface decreases and water moves more
 freely. The clinical ADC increases. This change in microstructure appears within a few days,
 whereas the size of the tumour often decreases only after several weeks. This is what makes
-diffusion an early marker of response to treatment {cite:p}`jiang2017`.
+diffusion an early marker of response to treatment, and what motivates the methods that measure the
+size and density of tumour cells {cite:p}`jiang2017`.
 :::

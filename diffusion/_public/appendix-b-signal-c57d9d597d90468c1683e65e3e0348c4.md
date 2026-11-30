@@ -176,6 +176,7 @@ $\alpha_m = x_m/R$, one obtains van Gelderen's formula {cite:p}`vangelderen1994`
 ```
 
 These two formulas were checked against a Monte Carlo simulation, with a gap of a few percent.
+@fig-r-gpa-en shows the ADC they predict, as a function of $\Delta$ and of the size of the pore.
 
 :::{iframe} /figures/gpa-adc.html#lang=en
 :label: fig-r-gpa-en
