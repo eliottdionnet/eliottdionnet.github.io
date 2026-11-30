@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Fitting D(t): two ways to measure a size">Ajuster D(t) : deux façons de mesurer une taille</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pa { height: 310px; } #pc { height: 130px; }
+  .question { font-size: 13.5px; color: var(--ink); margin: 0 0 8px; line-height: 1.45; }
+  #leg span.tx { display: inline; }
+  #leg .tr { display: inline-block; width: 18px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 6px; }
+</style>
+</head>
+<body>
+<p class="question" data-en="We measured D at 15 diffusion times in a closed pore. <b>What is its size?</b> Two methods answer with the same points, each from one end of the curve.">On a mesuré D à 15 temps de diffusion dans un pore fermé. <b>Quelle est sa taille ?</b> Deux méthodes répondent avec les mêmes points, chacune à partir d'un bout de la courbe.</p>
+<div class="presets" id="pre"><span class="lab" data-en="Situations:">Situations :</span></div>
+<div class="voxel" id="vox"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="The measured D(t) and the two fits">Le D(t) mesuré et les deux ajustements</h4>
+  <div class="controls" id="vis" style="margin:0 0 4px;gap:4px 16px;align-items:center"><span class="lab" data-en="Show:">Afficher :</span></div>
+  <div class="plot" id="pa"></div>
+  <div class="legend" id="leg" style="margin-top:4px"></div>
+</div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="Size found by each method">Taille trouvée par chaque méthode</h4>
+  <div class="plot" id="pc"></div>
+  <div class="legend" id="leg2" style="margin-top:2px"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèles
+  // Deux parois distantes de a (éq. eq-r-msd-plans) :
+  //   ⟨Δx²⟩ = 2 [a²/12 − Σ_{k impair} c_k e^{−β_k t}],  c_k = 8a²/(k⁴π⁴),  β_k = k²π²D₀/a²
+  function dModele(tt, D0, a) {
+    const a2 = a * a, p2 = Math.PI * Math.PI;
+    let s = 0;
+    for (let k = 1; k < 400; k += 2) {
+      const k2 = k * k, terme = 8 * a2 / (k2 * k2 * p2 * p2) * Math.exp(-k2 * p2 * D0 * tt / a2);
+      s += terme;
+      if (terme < 1e-13 * a2) break;
+    }
+    return 2 * (a2 / 12 - s) / (2 * tt);
+  }
+  // Sphère de diamètre dc, D mesuré le long d'une direction :
+  //   ⟨x(0)x(t)⟩ = R² Σ B_n e^{−α_n² D₀ t/R²},  α_n zéros de j₁',  B_n = 2/(α_n²(α_n² − 2)),  Σ B_n = 1/5
+  //   ⟨Δx²⟩ = 2R² (1/5 − Σ B_n e^{−α_n² D₀ t/R²})
+  const RAC = (() => {
+    const g = (x) => (x * x - 2) * Math.sin(x) + 2 * x * Math.cos(x), r = [];
+    let g0 = g(0.5);
+    for (let x = 0.55; r.length < 80; x += 0.05) {
+      const g1 = g(x);
+      if (g0 * g1 < 0) { let lo = x - 0.05, hi = x; for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2; if (g(lo) * g(m) <= 0) hi = m; else lo = m; } r.push((lo + hi) / 2); }
+      g0 = g1;
+    }
+    return r;
+  })();
+  const BSPH = RAC.map((x) => 2 / (x * x * (x * x - 2)));
+  function dSphere(tt, D0, dc) {
+    const R2 = dc * dc / 4;
+    let s = 0;
+    for (let n = 0; n < RAC.length; n++) { const e = BSPH[n] * Math.exp(-RAC[n] * RAC[n] * D0 * tt / R2); s += e; if (e < 1e-15) break; }
+    return R2 * (0.2 - s) / tt;
+  }
+  const dVrai = (tt) => (P.forme === "sphere" ? dSphere(tt, P.D0, P.a) : dModele(tt, P.D0, P.a));
+
+  // Temps de diffusion mesurés (ms) : gradients oscillants pour les plus courts, PGSE ensuite
+  const T = [0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100];
+  const T_LONG = 50;                       // les points t ≥ 50 ms servent à l'estimation « temps longs »
+  const B = 1;                             // b fixé à 1 ms/µm² = 1000 s/mm²
+  // Écart-type de l'ADC calculé entre b = 0 et b : σ ≈ √(1 + e^{2bD}) / (b · SNR)  (annexe B)
+  const sigma = (D, snr) => Math.sqrt(1 + Math.exp(2 * B * D)) / (B * snr);
+
+  // vis : ajustements affichés sur le graphe (chaque situation choisit ceux de sa leçon)
+  const P = { forme: "plans", a: 10, D0: 2.0, snr: 60, tc: 5, graine: 4, vis: { court: true, long: true } };
+  // bleu : temps courts, violet : temps longs, vert : les mêmes temps longs lus pour une sphère (situation ⑤)
+  const COUL = { vrai: "--muted", court: "--accent", long: "--c-violet", longSph: "--t-sg", data: "--ink" };
+  const c = (k) => UI.css(COUL[k]);
+
+  // générateur pseudo-aléatoire reproductible (mulberry32) et loi normale (Box-Muller)
+  function rng(seed) {
+    let s = seed >>> 0;
+    const u = () => { s += 0x6D2B79F5; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
+    return () => { let x = 0; while (x === 0) x = u(); return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * u()); };
+  }
+  function tirage(seed) {
+    const n = rng(seed * 7919 + 13);
+    return T.map((tt) => { const d = dVrai(tt), s = sigma(d, P.snr); return { t: tt, d: d + s * n(), s }; });
+  }
+
+  // ------------------------------------------------------------ ajustements
+  // Les deux méthodes traduisent leur résultat en taille avec les formules de deux parois.
+  // (Le modèle complet, la courbe exacte ajustée sur tous les points, est présenté en annexe A.)
+  // 1. Temps courts (Mitra, éq. eq-r-court) : régression pondérée D = A + B √t sur t ≤ t_c.
+  //    A = D₀,  B = −(4/(3√π)) (S/V) D₀^{3/2}  ⇒  S/V = −3√π B / (4 A^{3/2}),  a = 2/(S/V).
+  function ajusteCourt(pts) {
+    const q = pts.filter((p) => p.t <= P.tc * 1.0001);
+    if (q.length < 2) return null;
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const p of q) { const w = 1 / (p.s * p.s), x = Math.sqrt(p.t); sw += w; sx += w * x; sy += w * p.d; sxx += w * x * x; sxy += w * x * p.d; }
+    const det = sw * sxx - sx * sx, Bp = (sw * sxy - sx * sy) / det, A = (sy - Bp * sx) / sw;
+    const sv = A > 0 && Bp < 0 ? -3 * Math.sqrt(Math.PI) * Bp / (4 * Math.pow(A, 1.5)) : NaN;
+    return { A, B: Bp, sv, a: isFinite(sv) ? 2 / sv : NaN, n: q.length };
+  }
+  // 2. Temps longs (éq. eq-r-plafond) : a² = 12 t D(t), moyenne pondérée sur t ≥ 50 ms.
+  //    12 t D(t) tend vers 12 ⟨x²⟩ : la mesure donne ⟨x²⟩, la formule des parois la traduit en a.
+  function ajusteLong(pts) {
+    let sw = 0, s = 0;
+    for (const p of pts) if (p.t >= T_LONG) { const v = 12 * p.t * p.d, sv = 12 * p.t * p.s, w = 1 / (sv * sv); sw += w; s += w * v; }
+    const a2 = s / sw;
+    return { a: a2 > 0 ? Math.sqrt(a2) : NaN };
+  }
+
+  // ----------------------------------------------------------- dispersion
+  // Moyenne et écart-type de chaque estimation sur 100 tirages de bruit (calcul différé)
+  let stats = null, minuterie = null;
+  function calculeStats() {
+    const acc = { court: [], long: [] };
+    for (let k = 0; k < 100; k++) {
+      const pts = tirage(1000 + k);
+      const m = ajusteCourt(pts); if (m && isFinite(m.a) && m.a < 500) acc.court.push(m.a);
+      const l = ajusteLong(pts).a; if (isFinite(l)) acc.long.push(l);
+    }
+    const ms = (v) => { if (v.length < 5) return null; const m = v.reduce((s, x) => s + x, 0) / v.length; return { m, s: Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / (v.length - 1)), n: v.length }; };
+    // la lecture « sphère » des temps longs est la même mesure, multipliée par √(20/12)
+    stats = { court: ms(acc.court), long: ms(acc.long), longSph: ms(acc.long.map((v) => v * SPH)) };
+    cc.redraw(); recit();
+  }
+  function planifieStats() { stats = null; clearTimeout(minuterie); minuterie = setTimeout(calculeStats, 250); }
+
+  // ------------------------------------------------------------- contrôles
+  const NOMS = { court: t("Temps courts", "Short times"), long: t("Temps longs", "Long times"), longSph: t("Temps longs (sphère)", "Long times (sphere)") };
+  const sS = UI.slider("#ctl", { label: t("Rapport signal sur bruit", "Signal-to-noise ratio"), min: 10, max: 300, log: true, round: (v) => Math.round(v), value: P.snr, fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.snr = v; hors(); maj(); } });
+  const sT = UI.slider("#ctl", { label: t("Fenêtre des temps courts : t ≤", "Short-time window: t ≤"), min: 0.7, max: 30, log: true, round: (v) => (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)), value: P.tc, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.tc = v; hors(); maj(); } });
+  UI.button("#ctl", t("Refaire la mesure", "Repeat the measurement"), () => { P.graine++; maj(false); });
+  // cases pour masquer un ajustement et mieux voir les autres
+  const VIS = {};
+  ["court", "long"].forEach((k) => { VIS[k] = UI.check("#vis", { label: NOMS[k], color: c(k), value: P.vis[k], onChange: (v) => { P.vis[k] = v; vue(); } }); });
+
+  const TOUS = { court: true, long: true };
+  const PRESETS = [
+    [t("① Cas idéal", "① Ideal case"), { forme: "plans", a: 10, snr: 60, tc: 5, vis: TOUS }],
+    [t("② Fenêtre trop large", "② Window too wide"), { forme: "plans", a: 10, snr: 60, tc: 20, vis: { court: true, long: false } }],
+    // un gros pore garde le régime des temps courts plus longtemps (jusqu'à 0,23 τ ≈ 35 ms) : fenêtre large
+    [t("③ Pore trop gros", "③ Pore too large"), { forme: "plans", a: 25, snr: 60, tc: 30, vis: TOUS }],
+    [t("④ Bruit clinique", "④ Clinical noise"), { forme: "plans", a: 10, snr: 20, tc: 5, vis: TOUS }],
+    [t("⑤ Cellules sphériques", "⑤ Spherical cells"), { forme: "sphere", a: 10, snr: 60, tc: 5, vis: { court: false, long: true } }],
+  ];
+  // la situation choisie reste en surbrillance ; toucher un curseur la quitte
+  const BTN = PRESETS.map(([l, o]) => {
+    const b = UI.button("#pre", l, () => {
+      Object.assign(P, o, { vis: Object.assign({}, o.vis) });
+      sS.set(P.snr, true); sT.set(P.tc, true);
+      for (const k in VIS) VIS[k].set(P.vis[k], true);
+      BTN.forEach((x) => x.classList.toggle("on", x === b)); maj();
+    });
+    return b;
+  });
+  function hors() { BTN.forEach((x) => x.classList.remove("on")); }
+  BTN[0].classList.add("on");   // état initial = situation ①
+  function voxel() {
+    const pore = P.forme === "sphere"
+      ? t(`de l'eau enfermée dans une sphère de ${UI.fmt(P.a, 0)} µm de diamètre`, `water trapped in a sphere ${UI.fmt(P.a, 0)} µm in diameter`)
+      : t(`de l'eau entre deux parois distantes de a = ${UI.fmt(P.a, 0)} µm`, `water between two walls a = ${UI.fmt(P.a, 0)} µm apart`);
+    UI.$("#vox").innerHTML = t(`<b>Échantillon simulé :</b> ${pore}, D₀ = ${UI.fmt(P.D0, 1)} µm²/ms, SNR ${UI.fmt(P.snr, 0)}, 15 temps de 0,5 à 100 ms.`,
+      `<b>Simulated sample:</b> ${pore}, D₀ = ${UI.fmt(P.D0, 1)} µm²/ms, SNR ${UI.fmt(P.snr, 0)}, 15 times from 0.5 to 100 ms.`);
+  }
+
+  // ---------------------------------------------------------------- tracé
+  // Un seul graphe en échelles logarithmiques : les temps courts à gauche, le plafond a²/12t
+  // (droite de pente −1) à droite. Chaque ajustement est tracé en trait plein sur les points
+  // qu'il utilise, et prolongé en tirets fins.
+  let pts = [], fm = null, fl = null, biaisCourt = false;
+  // ⟨x²⟩ = a²/12 pour deux parois, d²/20 pour une sphère : même mesure, diamètre √(20/12) fois plus grand
+  const SPH = Math.sqrt(20 / 12);
+  // droite de Mitra avec la vraie taille (deux parois) : D₀ (1 − 8/(3√π a) √(D₀ t))
+  const droiteVraie = (x) => P.D0 * (1 - 8 / (3 * Math.sqrt(Math.PI) * P.a) * Math.sqrt(P.D0 * x));
+  const YMIN = 0.03, YMAX = 3;
+  const pos = (v) => (v > YMIN * 0.5 ? v : NaN);
+  const ca = UI.canvas("#pa", (ctx, w, h) => {
+    pa.frame(ctx, w, h);
+    // fenêtres de points de chaque limite
+    pa.area([0.3, P.tc], [YMIN, YMIN], [YMAX, YMAX], c("court"), 0.08);
+    pa.area([T_LONG * 0.9, 150], [YMIN, YMIN], [YMAX, YMAX], c("long"), 0.08);
+    pa.label(0.33, YMAX, t("temps courts", "short times"), { dy: 10, color: c("court"), size: 10.5, weight: "600" });
+    pa.label(148, YMAX, t("temps longs", "long times"), { dy: 10, align: "right", color: c("long"), size: 10.5, weight: "600" });
+    // vraie courbe : une bande grise large, sous les ajustements. Un ajustement qui en sort est faux.
+    pa.func(dVrai, { color: c("vrai"), width: 11, alpha: 0.3 });
+    // temps courts : D = A + B√t sur la fenêtre, puis prolongé
+    if (fm && P.vis.court) {
+      if (biaisCourt) pa.func((x) => (x <= P.tc * 1.5 ? pos(droiteVraie(x)) : NaN), { color: c("court"), width: 2, dash: [1.5, 4], n: 400 });
+      pa.func((x) => (x <= P.tc ? pos(fm.A + fm.B * Math.sqrt(x)) : NaN), { color: c("court"), width: 3 });
+      pa.func((x) => (x >= P.tc && x <= P.tc * 4 ? pos(fm.A + fm.B * Math.sqrt(x)) : NaN), { color: c("court"), width: 1.3, dash: [6, 4], alpha: 0.8 });
+    }
+    // temps longs : a²/12t sur t ≥ 50 ms, puis prolongé vers la gauche
+    if (fl && isFinite(fl.a) && P.vis.long) {
+      const a2 = fl.a * fl.a / 12;
+      pa.func((x) => (x >= T_LONG * 0.9 ? a2 / x : NaN), { color: c("long"), width: 3 });
+      pa.func((x) => (x >= 8 && x <= T_LONG * 0.9 ? pos(a2 / x) : NaN), { color: c("long"), width: 1.3, dash: [6, 4], alpha: 0.8 });
+    }
+    // mesures ± bruit
+    for (const p of pts) {
+      const lo = Math.max(p.d - p.s, YMIN), hi = Math.min(p.d + p.s, YMAX), x = pa.X(p.t);
+      if (hi > lo) { ctx.strokeStyle = c("data"); ctx.globalAlpha = 0.5; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x, pa.Y(lo)); ctx.lineTo(x, pa.Y(hi)); ctx.stroke(); ctx.globalAlpha = 1; }
+      pa.dot(p.t, UI.clamp(p.d, YMIN, YMAX), { color: c("data"), r: 3.6 });
+    }
+  });
+  const pa = new UI.Plot(ca, {
+    x: { min: 0.3, max: 150, log: true, label: t("temps de diffusion t (ms)", "diffusion time t (ms)") },
+    y: { min: YMIN, max: YMAX, log: true, ticks: [0.05, 0.1, 0.2, 0.5, 1, 2], fmt: (v) => UI.fmt(v, v < 0.1 ? 2 : 1), label: "D(t) (µm²/ms)" },
+    pad: { l: 50, r: 14, t: 10, b: 36 },
+  });
+
+  // bilan : la taille trouvée par chaque méthode, ce tirage (point) et 100 tirages (barre)
+  const verdict = (st) => {
+    if (!st) return ["…", UI.css("--muted")];
+    // un décalage ne compte comme biais que s'il dépasse la dispersion elle-même
+    const biais = st.m / P.a - 1, disp = st.s / P.a;
+    if (Math.abs(biais) > 0.07 && Math.abs(biais) > disp) return [biais > 0 ? t("✗ trop grand", "✗ too large") : t("✗ trop petit", "✗ too small"), UI.css("--c-rouge")];
+    if (disp > 0.12) return [t("~ dispersé", "~ scattered"), UI.css("--c-rouge")];
+    return [t("✓ juste", "✓ right"), UI.css("--t-mu")];
+  };
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    const sph = P.forme === "sphere", lignes = sph ? ["court", "long", "longSph"] : ["court", "long"];
+    const etroit = w < 420, L = (etroit ? 100 : 112) + (sph ? 30 : 0), R = w - (etroit ? 78 : 104), top = 18, bas = h - 22, rh = (bas - top) / lignes.length;
+    const amax = P.a * 2, X = (v) => L + UI.clamp(v / amax, 0, 1) * (R - L);
+    const est = { court: fm ? fm.a : NaN, long: fl.a, longSph: fl.a * SPH };
+    UI.ticks(0, amax, 4).forEach((v) => {
+      ctx.strokeStyle = UI.css("--grid"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(v), top); ctx.lineTo(X(v), bas); ctx.stroke();
+      UI.text(ctx, UI.fmt(v, 0), X(v), bas + 10, { align: "center", size: 10.5, color: UI.css("--muted") });
+    });
+    UI.text(ctx, t("taille (µm)", "size (µm)"), R + 8, bas + 10, { size: 10.5, color: UI.css("--ink2") });
+    ctx.strokeStyle = UI.css("--ink2"); ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(X(P.a), top); ctx.lineTo(X(P.a), bas); ctx.stroke(); ctx.setLineDash([]);
+    const vrai = P.forme === "sphere" ? t(`vrai diamètre : ${UI.fmt(P.a, 0)} µm`, `true diameter: ${UI.fmt(P.a, 0)} µm`) : t(`vrai a : ${UI.fmt(P.a, 0)} µm`, `true a: ${UI.fmt(P.a, 0)} µm`);
+    UI.text(ctx, vrai, X(P.a), 8, { align: "center", size: 10.5, color: UI.css("--ink2"), weight: "600" });
+    lignes.forEach((k, i) => {
+      const yc = top + (i + 0.5) * rh, col = c(k);
+      const nom = sph && k === "long" ? t("Temps longs (parois)", "Long times (walls)") : NOMS[k];
+      UI.text(ctx, nom, L - 10, yc, { align: "right", size: 11.5, color: col, weight: "600" });
+      const st = stats && stats[k];
+      if (st) {
+        const x0 = X(st.m - st.s), x1 = X(st.m + st.s);
+        ctx.fillStyle = col; ctx.globalAlpha = 0.28; ctx.fillRect(x0, yc - 6, Math.max(x1 - x0, 2), 12); ctx.globalAlpha = 1;
+      }
+      const v = est[k];
+      if (isFinite(v)) {
+        ctx.fillStyle = col; ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(X(v), yc, 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        if (v > amax) UI.text(ctx, "→", X(v) + 8, yc, { size: 12, color: col });
+      }
+      const [txt, vc] = verdict(st);
+      UI.text(ctx, txt, R + 10, yc, { size: 11.5, color: vc, weight: "600" });
+    });
+  });
+
+  const fmtT = (v) => UI.fmt(v, v < 10 ? 1 : 0);
+  const f1 = (v) => (isFinite(v) ? UI.fmt(v, 1) : "—");
+  function legende() {
+    for (const k in VIS) if (VIS[k].swatch) VIS[k].swatch.style.background = c(k);
+    const tr = (k) => `<span class="tr" style="border-color:${c(k)}"></span>`;
+    const ent = (k, txt) => `<span style="opacity:${P.vis[k] ? 1 : 0.4}">${tr(k)}<span class="tx">${txt}</span></span>`;
+    UI.$("#leg").innerHTML =
+      ent("court", t(`temps courts : droite en √t sur t ≤ ${fmtT(P.tc)} ms, a = <b>${f1(fm ? fm.a : NaN)} µm</b>`, `short times: line in √t over t ≤ ${fmtT(P.tc)} ms, a = <b>${f1(fm ? fm.a : NaN)} µm</b>`)) +
+      (biaisCourt && P.vis.court ? `<span><span class="tr" style="border-color:${c("court")};border-top-style:dotted;border-top-width:2px"></span>${t(`droite des temps courts avec la vraie taille, a = ${UI.fmt(P.a, 0)} µm`, `short-time line with the true size, a = ${UI.fmt(P.a, 0)} µm`)}</span>` : "") +
+      ent("long", t(`temps longs : a²/12t sur t ≥ 50 ms, a = <b>${f1(fl.a)} µm</b>`, `long times: a²/12t over t ≥ 50 ms, a = <b>${f1(fl.a)} µm</b>`)) +
+      (P.forme === "sphere" && P.vis.long ? `<span><span class="sw" style="background:${c("longSph")}"></span><span class="tx">${t(`la même queue lue pour une sphère, d = √(20⟨x²⟩) = <b>${f1(fl.a * SPH)} µm</b>`, `the same tail read for a sphere, d = √(20⟨x²⟩) = <b>${f1(fl.a * SPH)} µm</b>`)}</span></span>` : "") +
+      `<span><span class="tr" style="border-color:${c("vrai")};border-top-width:9px;opacity:.35"></span>${P.forme === "sphere" ? t("bande grise : la vraie courbe, celle de la sphère", "grey band: the true curve, that of the sphere") : t("bande grise : la vraie courbe", "grey band: the true curve")}</span>` +
+      `<span><span class="sw" style="background:${c("data")};border-radius:50%"></span>${t("mesures ± bruit", "measurements ± noise")}</span>`;
+    UI.$("#leg2").innerHTML = `<span>${t("point : cette mesure · barre : ± un écart-type sur 100 mesures répétées", "dot: this measurement · bar: ± one standard deviation over 100 repeated measurements")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  function recit() {
+    const tx = P.a * P.a / (2 * P.D0), lD = Math.sqrt(2 * P.D0 * P.tc);
+    // biais de chaque méthode sans bruit : mêmes temps, valeurs exactes
+    const exacts = T.map((tt) => { const d = dVrai(tt); return { t: tt, d, s: sigma(d, P.snr) }; });
+    const m0 = ajusteCourt(exacts), l0 = ajusteLong(exacts);
+    let step, txt;
+    if (P.forme === "sphere") {
+      const x2 = l0.a * l0.a / 12;
+      step = t("Une mesure, deux tailles", "One measurement, two sizes");
+      txt = t(`Dans un tissu, on ne connaît pas la forme des cellules. Ici, les points viennent de sphères de ${UI.fmt(P.a, 0)} µm. La droite violette des temps longs reste dans la bande grise, et ce qu'elle mesure est juste, la variance de la position ⟨x²⟩ = ${UI.fmt(x2, 1)} µm². Pour en faire une taille, il faut choisir une forme. Avec la formule de deux parois, √(12⟨x²⟩) = ${UI.fmt(Math.sqrt(12 * x2), 1)} µm. Avec celle d'une sphère, √(20⟨x²⟩) = ${UI.fmt(Math.sqrt(20 * x2), 1)} µm (en bas, en vert). C'est la même mesure, mais deux tailles, et D(t) ne dit pas quelle forme est la bonne. Cochez aussi les temps courts. Leur droite trouve environ ${UI.fmt(m0 ? m0.a : NaN, 0)} µm pour une autre raison, car la paroi d'une petite sphère est très courbée et fausse la pente dès 0,5 ms. Pour connaître la forme, il faut regarder le signal autrement, c'est l'espace des q, en annexe C.`,
+              `In tissue, the shape of the cells is unknown. Here the points come from spheres ${UI.fmt(P.a, 0)} µm across. The purple long-time line stays inside the grey band, and what it measures is right: the variance of the position, ⟨x²⟩ = ${UI.fmt(x2, 1)} µm². Turning it into a size requires choosing a shape. With the two-wall formula, √(12⟨x²⟩) = ${UI.fmt(Math.sqrt(12 * x2), 1)} µm. With the sphere formula, √(20⟨x²⟩) = ${UI.fmt(Math.sqrt(20 * x2), 1)} µm (bottom, in green). Same measurement, two sizes, and D(t) does not say which shape is right. Tick the short times too. Their line finds about ${UI.fmt(m0 ? m0.a : NaN, 0)} µm for another reason: the wall of a small sphere is strongly curved and spoils the slope from 0.5 ms on. To learn the shape, the signal must be looked at differently: that is part 3.`);
+    } else if (m0 && isFinite(m0.a) && Math.abs(m0.a / P.a - 1) > 0.05) {
+      step = t("Fenêtre trop large", "Window too wide");
+      txt = t(`Avec t ≤ ${fmtT(P.tc)} ms, la longueur de diffusion atteint ${UI.fmt(lD, 1)} µm, soit ${UI.fmt(100 * lD / P.a, 0)} % de a. Les derniers points de la fenêtre ne sont plus dans le régime des temps courts. Les pointillés bleus montrent la droite des temps courts qu'on obtiendrait avec la vraie taille. Elle suit la bande grise jusque vers ${UI.fmt(0.23 * tx, 0)} ms, puis plonge, car la loi des temps courts ne vaut plus au-delà. La droite ajustée (trait plein) passe encore près des points, mais pour les suivre jusqu'à ${fmtT(P.tc)} ms elle a dû s'aplatir. Elle sort de la bande grise aux deux bouts de la fenêtre. Une pente trop faible donne un S/V trop petit et un a trop grand, ici ${UI.fmt(m0.a, 1)} µm au lieu de ${UI.fmt(P.a, 0)} µm, même sans bruit. C'est un biais.`,
+              `With t ≤ ${fmtT(P.tc)} ms, the diffusion length reaches ${UI.fmt(lD, 1)} µm, that is ${UI.fmt(100 * lD / P.a, 0)}% of a. The last points of the window are no longer in the short-time regime. The blue dots show the short-time line one would get with the true size. It follows the grey band up to about ${UI.fmt(0.23 * tx, 0)} ms, then plunges, because the short-time law no longer holds beyond. The fitted line (solid) still passes near the points, but to follow them up to ${fmtT(P.tc)} ms it had to flatten. It leaves the grey band at both ends of the window. Too small a slope gives too small an S/V and too large an a, here ${UI.fmt(m0.a, 1)} µm instead of ${UI.fmt(P.a, 0)} µm, even without noise. This is a bias.`);
+    } else if (l0.a < 0.95 * P.a) {
+      step = t("Queue non atteinte", "Tail not reached");
+      const n = fm ? fm.n : 0, large = P.tc >= 0.1 * tx;
+      const court = large
+        ? t(` La droite des temps courts, elle, profite du gros pore. Le régime des temps courts dure jusqu'à 0,23 a²/2D₀, soit ${UI.fmt(0.23 * tx, 0)} ms ici, et la fenêtre peut aller jusqu'à ${fmtT(P.tc)} ms sans en sortir. La droite repose alors sur ${n} points et trouve la bonne taille. Essayez de réduire la fenêtre à 3 ms.`,
+            ` The short-time line, on the other hand, benefits from the large pore. The short-time regime lasts until 0.23 a²/2D₀, that is ${UI.fmt(0.23 * tx, 0)} ms here, and the window can extend to ${fmtT(P.tc)} ms without leaving it. The line then rests on ${n} points and finds the right size. Try narrowing the window to 3 ms.`)
+        : t(` La fenêtre des temps courts s'arrête à ${fmtT(P.tc)} ms, alors que leur régime dure ici jusqu'à ${UI.fmt(0.23 * tx, 0)} ms. Si tôt, très peu de molécules ont touché une paroi si lointaine. La pente est minuscule, la droite ne repose que sur ${n} points, et la taille se perd dans le bruit. Pour un gros pore, il faut élargir la fenêtre.`,
+            ` The short-time window stops at ${fmtT(P.tc)} ms, whereas that regime lasts here until ${UI.fmt(0.23 * tx, 0)} ms. So early, very few molecules have touched such a distant wall. The slope is tiny, the line rests on only ${n} points, and the size gets lost in the noise. For a large pore, the window must be widened.`);
+      txt = t(`Le temps de traversée a²/2D₀ vaut ${UI.fmt(tx, 0)} ms. À 50–100 ms, les molécules n'ont pas encore exploré tout le pore, et les derniers points restent sous la droite a²/12t du vrai a. La méthode des temps longs trouve donc un a trop petit. Elle ne mesure que des pores dont le temps de traversée est court devant les temps mesurés.`,
+              `The crossing time a²/2D₀ is ${UI.fmt(tx, 0)} ms. At 50–100 ms, molecules have not yet explored the whole pore, and the last points stay below the a²/12t line of the true a. The long-time method therefore finds too small an a. It only measures pores whose crossing time is short compared with the measured times.`) + court;
+    } else if (P.snr < 35) {
+      step = t("Juste mais pas précis", "Right but not precise");
+      const st = (k) => (stats && stats[k] ? `${UI.fmt(stats[k].m, 1)} ± ${UI.fmt(stats[k].s, 1)} µm` : "…");
+      const rel = (tt) => { const d = dVrai(tt); return UI.fmt(100 * sigma(d, P.snr) / d, 0); };
+      const n = fm ? fm.n : 0;
+      txt = t(`Juste et précis, ce n'est pas la même chose. Une méthode juste trouve la bonne taille en moyenne. Une méthode précise la trouve à chaque mesure. Sur 100 mesures, les temps courts donnent ${st("court")} et les temps longs ${st("long")}. Les deux méthodes sont justes, car leur formule est valable sur leurs points. Elles sont peu précises, car elles n'ont que peu de points, et des points bruités. Aux temps longs, le bruit vaut ${rel(100)} % de D à 100 ms (barres verticales). Aux temps courts, il vaut ${rel(0.5)} % à 0,5 ms, et toute la taille vient de la pente d'une droite tirée de ${n} points, très sensible à ce bruit. Pour gagner en précision, il faut répéter les mesures, donc allonger l'examen.`,
+              `Right and precise are not the same thing. A right method finds the correct size on average. A precise method finds it at every measurement. Over 100 measurements, the short times give ${st("court")} and the long times ${st("long")}. Both methods are right, because their formula holds on their points. They are not precise, because they have few points, and noisy ones. At long times, the noise is ${rel(100)}% of D at 100 ms (vertical bars). At short times, it is ${rel(0.5)}% at 0.5 ms, and the whole size comes from the slope of a line drawn through ${n} points, very sensitive to this noise. To gain precision, the measurements must be repeated, which lengthens the scan.`);
+    } else {
+      step = t("Deux réponses", "Two answers");
+      txt = t("Les deux méthodes retrouvent la bonne taille, chacune avec un bout de la courbe. La droite bleue lit la pente des premiers points, qui donne S/V. La droite violette lit le plafond des derniers, qui donne a sans connaître D₀. Refaites la mesure. Le point qui saute le plus, en bas, est la méthode la moins précise.",
+              "Both methods recover the right size, each from one end of the curve. The blue line reads the slope of the first points, which gives S/V. The purple line reads the ceiling of the last ones, which gives a without knowing D₀. Repeat the measurement. The dot that jumps the most, at the bottom, is the least precise method.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+
+  function vue() { ca.redraw(); cc.redraw(); legende(); }
+  function maj(stat = true) {
+    pts = tirage(P.graine);
+    fm = ajusteCourt(pts); fl = ajusteLong(pts);
+    // la droite des temps courts est-elle biaisée même sans bruit ? (fenêtre trop large)
+    const m0 = ajusteCourt(T.map((tt) => { const d = dVrai(tt); return { t: tt, d, s: sigma(d, P.snr) }; }));
+    biaisCourt = P.forme === "plans" && !!m0 && isFinite(m0.a) && Math.abs(m0.a / P.a - 1) > 0.05;
+    if (stat) planifieStats();
+    vue(); recit(); voxel();
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sS.set(P.snr, true); sT.set(P.tc, true); for (const k in VIS) VIS[k].set(P.vis[k], true); BTN.forEach((x) => x.classList.remove("on")); maj(); };
+})();
+</script>
+</body>
+</html>

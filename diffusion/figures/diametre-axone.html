@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="How thin an axon can diffusion MRI measure?">Jusqu'à quel diamètre d'axone l'IRM de diffusion voit-elle ?</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pa { height: 340px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Signal lost across an axon, versus its diameter (gradient perpendicular to the axon)">Signal perdu en travers d'un axone, selon son diamètre (gradient perpendiculaire à l'axone)</h4>
+  <div class="plot" id="pa"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const SUP = { "-": "⁻", 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+  const sci = (v) => { const e = Math.floor(Math.log10(v)), m = v / 10 ** e; return UI.fmt(m, 1) + " × 10" + String(e).split("").map((ch) => SUP[ch]).join(""); };
+  // 1 − E⊥ pour un cylindre (lib/restreinte.js, RES.lnEcyl, approximation de la phase gaussienne)
+  const P = { d: 20, Dl: 30, D: 2.0, snr: 100 };
+  const MACHINES = [
+    { G: 80, nom: t("clinique, 80 mT/m", "clinical, 80 mT/m"), coul: "--accent" },
+    { G: 300, nom: t("gradients forts, 300 mT/m", "strong gradients, 300 mT/m"), coul: "--c-rouge" },
+  ];
+  const perte = (G, dia) => -Math.expm1(RES.lnEcyl(G, P.d, P.Dl, P.D, dia / 2));
+  const approx = (G, dia) => -Math.expm1(RES.lnElong("cyl", G, P.d, P.D, dia));
+  const seuil = () => 2 / P.snr;
+  // plus petit diamètre détectable : là où la perte atteint le seuil (bissection en log)
+  function dmin(G) {
+    let lo = 0.05, hi = 40;
+    if (perte(G, hi) < seuil()) return NaN;
+    for (let i = 0; i < 60; i++) { const m = Math.sqrt(lo * hi); if (perte(G, m) < seuil()) lo = m; else hi = m; }
+    return hi;
+  }
+  // formule du chapitre 6 : d_min = (768 σ̄ D / (7 γ² G² δ))^{1/4}
+  const dminFormule = (G) => Math.pow(768 * seuil() * P.D / (7 * RES.g(G) ** 2 * P.d), 0.25);
+
+  const sd = UI.slider("#ctl", { label: t("Durée d'un lobe δ", "Lobe duration δ"), min: 5, max: 50, step: 1, value: P.d, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.d = v; if (P.Dl < P.d + 2) { P.Dl = P.d + 2; sDl.set(P.Dl, true); } maj(); } });
+  const sDl = UI.slider("#ctl", { label: t("Écart entre les lobes Δ", "Lobe separation Δ"), min: 7, max: 80, step: 1, value: P.Dl, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.Dl = Math.max(v, P.d + 2); if (P.Dl !== v) sDl.set(P.Dl, true); maj(); } });
+  const sD = UI.slider("#ctl", { label: t("D dans l'axone", "D inside the axon"), min: 1, max: 3, step: 0.1, value: P.D, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.D = v; maj(); } });
+  const sS = UI.slider("#ctl", { label: t("Rapport signal sur bruit", "Signal-to-noise ratio"), min: 10, max: 1000, log: true, round: (v) => Math.round(v), value: P.snr, fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.snr = v; maj(); } });
+
+  const ca = UI.canvas("#pa", (ctx, w, h) => {
+    pl.frame(ctx, w, h);
+    // diamètres réels des axones du cerveau humain
+    const x0 = pl.X(0.2), x1 = pl.X(2);
+    ctx.fillStyle = UI.css("--t-sg"); ctx.globalAlpha = 0.12; ctx.fillRect(x0, pl.T, x1 - x0, pl.B - pl.T); ctx.globalAlpha = 1;
+    UI.text(ctx, t("axones du cerveau : 0,2 à 2 µm", "brain axons: 0.2 to 2 µm"), (x0 + x1) / 2, pl.T + 9, { align: "center", color: UI.css("--ink2"), size: 11, halo: true });
+    pl.hline(seuil(), { color: UI.css("--muted"), dash: [4, 4], width: 1.4 });
+    pl.label(0.23, seuil(), t("plus petite baisse détectable", "smallest detectable drop"), { dy: -9, color: UI.css("--muted"), size: 11, align: "left" });
+    for (const m of MACHINES) {
+      pl.func((x) => approx(m.G, x), { color: UI.css(m.coul), width: 1.3, dash: [2, 3], n: 300 });
+      pl.func((x) => perte(m.G, x), { color: UI.css(m.coul), width: 2.6, n: 300 });
+      const dm = dmin(m.G);
+      if (isFinite(dm)) { pl.vline(dm, { color: UI.css(m.coul), width: 1, dash: [3, 3] }); pl.dot(dm, seuil(), { color: UI.css(m.coul), r: 5, label: "d_min = " + UI.fmt(dm, 1) + " µm", bold: true, dy: m.G > 100 ? 14 : -10 }); }
+    }
+  });
+  const pl = new UI.Plot(ca, { x: { min: 0.2, max: 20, log: true, label: t("diamètre de l'axone (µm)", "axon diameter (µm)") }, y: { min: 1e-6, max: 1, log: true, fmt: UI.pow10, label: "1 − E⊥" }, pad: { l: 52, r: 14, t: 18, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${UI.css(k)}"></span>`;
+    UI.$("#leg").innerHTML = MACHINES.map((m) => `<span>${sw(m.coul)}${m.nom}</span>`).join("") +
+      `<span class="note">${t("traits pleins : calcul complet ; pointillés : loi en d⁴ des gradients longs ; seuil gris : deux fois le bruit (2/SNR)", "solid lines: full calculation; dots: d⁴ law of long gradients; grey threshold: twice the noise (2/SNR)")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    ca.redraw(); legende();
+    const a = dmin(80), b = dmin(300);
+    UI.$("#ro").innerHTML = t(
+      `Plus petit diamètre détectable : <b>${UI.fmt(a, 1)} µm</b> à 80 mT/m, <b>${UI.fmt(b, 1)} µm</b> à 300 mT/m · signal perdu par un axone de 1 µm : ${sci(perte(80, 1))} et ${sci(perte(300, 1))}`,
+      `Smallest detectable diameter: <b>${UI.fmt(a, 1)} µm</b> at 80 mT/m, <b>${UI.fmt(b, 1)} µm</b> at 300 mT/m · signal lost by a 1 µm axon: ${sci(perte(80, 1))} and ${sci(perte(300, 1))}`);
+    UI.$("#story").innerHTML = `<span class="step">${t("Une loi en d⁴", "A d⁴ law")}</span>` + t(
+      `Pour les petits diamètres, la perte de signal varie comme la puissance quatre du diamètre : diviser le diamètre par deux la divise par seize. Les deux courbes croisent le seuil de bruit bien à droite de la bande verte : même avec des gradients de 300 mT/m, on ne distingue un axone d'un « bâton » de diamètre nul qu'au-dessus de ${UI.fmt(b, 1)} µm environ. Quadrupler G ne gagne qu'un facteur √4 = 2 sur d_min, et multiplier le rapport signal sur bruit par 16 aussi.`,
+      `For small diameters, the signal loss varies as the fourth power of the diameter: halving the diameter divides it by sixteen. Both curves cross the noise threshold well to the right of the green band: even with 300 mT/m gradients, an axon can only be told apart from a zero-diameter "stick" above about ${UI.fmt(b, 1)} µm. Quadrupling G only gains a factor √4 = 2 on d_min, and so does multiplying the signal-to-noise ratio by 16.`);
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sd.set(P.d, true); sDl.set(P.Dl, true); sD.set(P.D, true); sS.set(P.snr, true); maj(); };
+})();
+</script>
+</body>
+</html>

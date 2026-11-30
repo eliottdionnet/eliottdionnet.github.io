@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="The three regimes of D(t)">Les trois régimes de D(t)</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 340px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 id="titre"></h4>
+  <div class="plot" id="pf"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // D(t) du tissu simulé (même modèle que « L'eau entre les cellules », lib/restreinte.js, RES.dTissu),
+  // calculé une fois sur 10 000 molécules par tissu (D = 3,0 entre les cellules, 2,0 dedans) pour que la figure s'affiche immédiatement.
+  const TISSU = {"temps":[0.2,0.4,0.7,1,1.5,2,3,5,7,10,15,20,30,40,60,80,100,150,200,300],"sain":{"D":[1.7799,1.7073,1.6148,1.6007,1.4916,1.4049,1.3558,1.2755,1.1794,1.0951,1.0677,1.0348,1.0083,1.0042,0.98,0.9582,0.9407,0.9186,0.9215,0.931],"fIntra":0.646},"avc":{"D":[1.6232,1.5397,1.4717,1.4199,1.3518,1.2992,1.216,1.0796,1.0018,0.9225,0.842,0.7961,0.7476,0.7175,0.7133,0.7018,0.6966,0.6857,0.6801,0.6876],"fIntra":0.87},"oedeme":{"D":[2.0904,2.0364,1.9174,1.87,1.7757,1.738,1.6054,1.5218,1.4784,1.4535,1.4235,1.4182,1.399,1.3539,1.3423,1.3295,1.3201,1.3321,1.3385,1.3409],"fIntra":0.426}};
+  const P = { mode: UI.param("mode") === "tissu" ? "tissu" : "parois", a: 10, D: 2.0, tc: 10 };
+  const COUL = { libre: "--t-lcr", exact: "--c-rouge", court: "--t-sb", long: "--c-violet", sain: "--t-sg", avc: "--t-les", oedeme: "--t-gr" };
+  const c = (k) => UI.css(COUL[k]);
+
+  const sM = UI.seg("#ctl", { label: t("Géométrie", "Geometry"), value: P.mode,
+    options: [["parois", t("Pore fermé : deux parois", "Closed pore: two walls")], ["tissu", t("Pore ouvert : tissu", "Open pore: tissue")]],
+    onChange: (v) => { P.mode = v; maj(); } });
+  const sA = UI.slider("#ctl", { label: t("Distance entre les parois a", "Wall spacing a"), min: 2, max: 40, step: 1, value: P.a, unit: "µm", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.a = v; maj(); } });
+  const sD = UI.slider("#ctl", { label: "D₀", min: 0.5, max: 3, step: 0.1, value: P.D, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.D = v; maj(); } });
+  const sC = UI.slider("#ctl", { label: t("Temps lu sur le curseur", "Time read at the cursor"), min: 0.01, max: 1000, log: true, value: P.tc, unit: "ms", fmt: (v) => UI.fmt(v, v < 1 ? 2 : v < 10 ? 1 : 0), onInput: (v) => { P.tc = v; maj(); } });
+
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    if (P.mode === "parois") {
+      pl.x = { min: 0.01, max: 1000, log: true, label: t("temps de diffusion t (ms)", "diffusion time t (ms)") };
+      pl.y = { min: 0, max: 1.08, ticks: [0, 0.25, 0.5, 0.75, 1], label: "D(t) / D₀" };
+      pl.frame(ctx, w, h);
+      const tx = P.a * P.a / (2 * P.D);
+      pl.vline(tx, { color: UI.css("--muted"), dash: [2, 3], width: 1, label: "a²/2D₀ = " + UI.fmt(tx, tx < 10 ? 1 : 0) + " ms" });
+      pl.func(() => 1, { color: c("libre"), width: 2 });
+      pl.func((x) => { const v = RES.dCourt(x, P.D, P.a) / P.D; return v > 0.02 ? v : NaN; }, { color: c("court"), width: 1.8, dash: [6, 4], n: 400 });
+      pl.func((x) => { const v = RES.dLong(x, P.a) / P.D; return v < 1.07 ? v : NaN; }, { color: c("long"), width: 1.8, dash: [2, 3], n: 400 });
+      pl.func((x) => RES.dPlans(x, P.D, P.a) / P.D, { color: c("exact"), width: 2.6, n: 500 });
+      pl.vline(P.tc, { color: UI.css("--ink"), width: 1.2 });
+      pl.dot(P.tc, RES.dPlans(P.tc, P.D, P.a) / P.D, { color: c("exact"), r: 5 });
+    } else {
+      pl.x = { min: 0.2, max: 300, log: true, label: t("temps de diffusion t (ms)", "diffusion time t (ms)") };
+      pl.y = { min: 0, max: 3.2, ticks: [0, 0.5, 1, 1.5, 2, 2.5, 3], label: "D(t) (µm²/ms)" };
+      pl.frame(ctx, w, h);
+      pl.vline(40, { color: UI.css("--muted"), dash: [2, 3], width: 1, label: t("40 ms : mesure clinique", "40 ms: clinical measurement"), labelLeft: true });
+      pl.func(() => RES.TISSU.D_EXT, { color: c("libre"), width: 2 });
+      for (const k of ["oedeme", "sain", "avc"]) {
+        const d = TISSU[k].D, dinf = plateau(k);
+        pl.hline(dinf, { color: c(k), dash: [3, 4], width: 1 });
+        pl.line(TISSU.temps, d, { color: c(k), width: 2.4 });
+        TISSU.temps.forEach((x, i) => pl.dot(x, d[i], { color: c(k), r: 2.6 }));
+      }
+      pl.vline(P.tc, { color: UI.css("--ink"), width: 1.2 });
+    }
+  });
+  const pl = new UI.Plot(cf, { x: { min: 0.01, max: 1000, log: true }, y: { min: 0, max: 1 }, pad: { l: 52, r: 16, t: 14, b: 36 } });
+  // plateau de tortuosité : moyenne des quatre derniers points (60 à 300 ms)
+  const plateau = (k) => { const d = TISSU[k].D, n = d.length; return (d[n - 1] + d[n - 2] + d[n - 3] + d[n - 4]) / 4; };
+  // interpolation logarithmique des points du tissu
+  function dTissuA(k, x) {
+    const T = TISSU.temps, d = TISSU[k].D;
+    if (x <= T[0]) return d[0]; if (x >= T[T.length - 1]) return d[d.length - 1];
+    let i = 0; while (T[i + 1] < x) i++;
+    const f = Math.log(x / T[i]) / Math.log(T[i + 1] / T[i]); return d[i] + f * (d[i + 1] - d[i]);
+  }
+
+  function legende() {
+    const sw = (k, dash) => `<span class="sw" style="background:${c(k)}${dash ? ";opacity:.6" : ""}"></span>`;
+    UI.$("#leg").innerHTML = P.mode === "parois"
+      ? `<span>${sw("libre")}${t("eau libre : D = D₀", "free water: D = D₀")}</span><span>${sw("exact")}${t("entre deux parois, solution exacte", "between two walls, exact solution")}</span>` +
+        `<span>${sw("court", 1)}${t("limite des temps courts (tirets)", "short-time limit (dashes)")}</span><span>${sw("long", 1)}${t("limite des temps longs a²/12t (pointillés)", "long-time limit a²/12t (dots)")}</span>`
+      : `<span>${sw("libre")}${t("eau libre entre les cellules : D = 3,0", "free water between cells: D = 3.0")}</span><span>${sw("oedeme")}${t("œdème vasogénique", "vasogenic edema")}</span>` +
+        `<span>${sw("sain")}${t("tissu sain", "healthy tissue")}</span><span>${sw("avc")}${t("AVC aigu", "acute stroke")}</span><span class="note">${t("points : simulation ; tirets horizontaux : plateau D∞ de chaque tissu", "dots: simulation; horizontal dashes: plateau D∞ of each tissue")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    const parois = P.mode === "parois";
+    sA.el.style.display = parois ? "" : "none"; sD.el.style.display = parois ? "" : "none";
+    UI.$("#titre").innerHTML = parois ? t("D(t) entre deux parois : solution exacte et ses deux limites", "D(t) between two walls: exact solution and its two limits")
+      : t("D(t) dans le tissu simulé : le coefficient tend vers un plateau", "D(t) in the simulated tissue: the coefficient tends to a plateau");
+    cf.redraw(); legende();
+    let ro, step, txt;
+    if (parois) {
+      const ex = RES.dPlans(P.tc, P.D, P.a) / P.D, co = RES.dCourt(P.tc, P.D, P.a) / P.D, lo = RES.dLong(P.tc, P.a) / P.D;
+      const ecart = (v) => (isFinite(v) ? UI.fmt(100 * (v - ex) / ex, 1).replace(/^(?!−)/, "+") + (UI.lang === "en" ? "%" : " %") : "—");
+      ro = t(`À t = ${UI.fmt(P.tc, P.tc < 1 ? 2 : 1)} ms : D/D₀ exact = <b>${UI.fmt(ex, 3)}</b> · limite courte ${UI.fmt(Math.max(co, 0), 3)} (écart ${ecart(co)}) · limite longue ${UI.fmt(lo, 3)} (écart ${ecart(lo)})`,
+             `At t = ${UI.fmt(P.tc, P.tc < 1 ? 2 : 1)} ms: exact D/D₀ = <b>${UI.fmt(ex, 3)}</b> · short-time limit ${UI.fmt(Math.max(co, 0), 3)} (deviation ${ecart(co)}) · long-time limit ${UI.fmt(lo, 3)} (deviation ${ecart(lo)})`);
+      const r = P.tc / (P.a * P.a / (2 * P.D));
+      if (r < 0.3) { step = t("Temps courts", "Short times"); txt = t("Seule une mince couche de molécules, à moins de √(D₀t) d'une paroi, l'a déjà touchée. La baisse de D est proportionnelle à √t et à la surface des parois rapportée au volume : la limite courte (tirets) colle à la solution exacte.", "Only a thin layer of molecules, within √(D₀t) of a wall, has touched it. The drop in D is proportional to √t and to the wall surface divided by the volume: the short-time limit (dashes) matches the exact solution."); }
+      else if (r < 1) { step = t("Régime intermédiaire", "Intermediate regime"); txt = t("Aucune des deux limites ne suffit : D a déjà beaucoup baissé, mais les molécules n'ont pas encore exploré tout le pore. Ce régime est court : de τ/5 à τ environ.", "Neither limit is enough: the distance travelled is of the order of a. This is often where clinical measurements fall for pores the size of a cell."); }
+      else { step = t("Temps longs", "Long times"); txt = t("Au-delà du temps de traversée, chaque molécule a exploré tout le pore. D ne dépend plus de D₀, seulement de a et de t : il décroît comme a²/12t (pointillés). Un pore fermé fait tendre D vers zéro.", "Every molecule has explored the whole pore. D no longer depends on D₀, only on a and t: it falls like a²/12t (dots). A closed pore makes D tend to zero."); }
+    } else {
+      ro = t(`À t = ${UI.fmt(P.tc, P.tc < 10 ? 1 : 0)} ms : sain <b>${UI.fmt(dTissuA("sain", P.tc), 2)}</b>, AVC <b>${UI.fmt(dTissuA("avc", P.tc), 2)}</b>, œdème <b>${UI.fmt(dTissuA("oedeme", P.tc), 2)}</b> µm²/ms · plateaux D∞ : ${UI.fmt(plateau("sain"), 2)}, ${UI.fmt(plateau("avc"), 2)}, ${UI.fmt(plateau("oedeme"), 2)}`,
+             `At t = ${UI.fmt(P.tc, P.tc < 10 ? 1 : 0)} ms: healthy <b>${UI.fmt(dTissuA("sain", P.tc), 2)}</b>, stroke <b>${UI.fmt(dTissuA("avc", P.tc), 2)}</b>, edema <b>${UI.fmt(dTissuA("oedeme", P.tc), 2)}</b> µm²/ms · plateaus D∞: ${UI.fmt(plateau("sain"), 2)}, ${UI.fmt(plateau("avc"), 2)}, ${UI.fmt(plateau("oedeme"), 2)}`);
+      step = t("Pore ouvert", "Open pore");
+      txt = t("Contrairement aux deux parois, les couloirs entre cellules sont connectés et les membranes laissent passer un peu d'eau : les molécules finissent par aller n'importe où. D(t) ne tombe donc pas à zéro mais vers un plateau D∞, fixé par la géométrie du tissu (sa tortuosité). Vers 40 ms, la durée d'une mesure clinique, le plateau est presque atteint : c'est lui que voit la carte d'ADC.",
+              "Unlike the two walls, the corridors between cells are connected and membranes let some water through: molecules eventually go anywhere. D(t) therefore does not drop to zero but to a plateau D∞, set by the geometry of the tissue (its tortuosity). Around 40 ms, the duration of a clinical measurement, the plateau is almost reached: this is what the ADC map sees.");
+    }
+    UI.$("#ro").innerHTML = ro;
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sM.set(P.mode, true); sA.set(P.a, true); sD.set(P.D, true); sC.set(P.tc, true); maj(); };
+})();
+</script>
+</body>
+</html>

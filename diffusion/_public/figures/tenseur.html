@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Diffusion tensor of one voxel">Tenseur de diffusion d'un voxel</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #v3 { height: 300px; } #ps { height: 300px; } </style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Tissues:">Tissus :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="Diffusion ellipsoid and gradient direction (drag to rotate)">Ellipsoïde de diffusion et direction du gradient (glissez pour tourner)</h4>
+    <div class="plot" id="v3"></div>
+    <div class="note" data-en="The fibres run along x. Blue surface: typical distance travelled in each direction. Red curve: ADC measured for every gradient direction of the (x, y) plane.">Les fibres sont selon x. Surface bleue : distance typique parcourue dans chaque direction. Courbe rouge : ADC mesuré pour chaque direction du gradient dans le plan (x, y).</div>
+  </div>
+  <div class="card">
+    <h4 data-en="Signal versus the angle between gradient and fibres">Signal selon l'angle entre le gradient et les fibres</h4>
+    <div class="plot" id="ps"></div>
+    <div class="readout" id="ro"></div>
+  </div>
+</div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t, DEG = UI.DEG;
+  const P = { lp: 1.7, lt: 0.3, b: 1000, th: 0 };
+  const adc = (th) => P.lp * Math.cos(th * DEG) ** 2 + P.lt * Math.sin(th * DEG) ** 2;     // (eq-adc-dir)
+
+  const s1 = UI.slider("#ctl", { label: t("λ∥ (le long des fibres)", "λ∥ (along the fibres)"), min: 0.1, max: 3, step: 0.05, value: P.lp, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, 2),
+    onInput: (v) => { P.lp = v; if (P.lt > v) { P.lt = v; s2.set(v, true); } redraw(); } });
+  const s2 = UI.slider("#ctl", { label: t("λ⊥ (en travers)", "λ⊥ (across)"), min: 0.1, max: 3, step: 0.05, value: P.lt, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, 2),
+    onInput: (v) => { P.lt = v; if (P.lp < v) { P.lp = v; s1.set(v, true); } redraw(); } });
+  const s3 = UI.slider("#ctl", { label: t("Angle gradient / fibres θ", "Gradient / fibre angle θ"), min: 0, max: 180, step: 1, value: P.th, unit: "°", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.th = v; redraw(); } });
+  const s4 = UI.slider("#ctl", { label: t("Valeur de b", "b-value"), min: 0, max: 3000, step: 50, value: P.b, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.b = v; redraw(); } });
+
+  const PRESETS = [
+    [t("Corps calleux", "Corpus callosum"), { lp: 1.7, lt: 0.3 }],
+    [t("Substance grise", "Gray matter"), { lp: 0.9, lt: 0.8 }],
+    [t("LCR", "CSF"), { lp: 3, lt: 3 }],
+  ];
+  const btns = PRESETS.map(([lab, o]) => UI.button("#pre", lab, () => { Object.assign(P, o); s1.set(P.lp, true); s2.set(P.lt, true); redraw(); }, "btn"));
+
+  const c3 = UI.canvas("#v3", (ctx, w, h) => {
+    v.begin(ctx, w, h); v.axes({ len: 1.2 });
+    const a = Math.sqrt(P.lp / 3), b = Math.sqrt(P.lt / 3), col = UI.css("--accent");
+    // ellipsoïde : parallèles (autour de x) et méridiens
+    for (let i = -3; i <= 3; i++) {
+      const u = i / 4, r = b * Math.sqrt(1 - u * u), pts = [];
+      for (let j = 0; j <= 48; j++) { const p = (j / 48) * 2 * Math.PI; pts.push([a * u, r * Math.cos(p), r * Math.sin(p)]); }
+      v.path(pts, col, 1, 0.55);
+    }
+    for (let i = 0; i < 8; i++) {
+      const p = (i / 8) * Math.PI, pts = [];
+      for (let j = 0; j <= 48; j++) { const q = (j / 48) * 2 * Math.PI; pts.push([a * Math.cos(q), b * Math.sin(q) * Math.cos(p), b * Math.sin(q) * Math.sin(p)]); }
+      v.path(pts, col, 1, 0.55);
+    }
+    // profil d'ADC dans le plan (x, y)
+    const pr = [];
+    for (let j = 0; j <= 120; j++) { const q = (j / 120) * 360, r = adc(q) / 3; pr.push([r * Math.cos(q * DEG), r * Math.sin(q * DEG), 0]); }
+    v.path(pr, UI.css("--c-rouge"), 2, 1);
+    // gradient
+    const g = [1.1 * Math.cos(P.th * DEG), 1.1 * Math.sin(P.th * DEG), 0];
+    v.vec(g, UI.css("--m-sum"), 2.6, 9);
+    const pg = v.P(g); UI.text(ctx, "g", pg[0] + 7, pg[1] - 7, { color: UI.css("--ink"), size: 13, weight: "600", halo: true });
+    const r = adc(P.th) / 3, pd = v.P([r * Math.cos(P.th * DEG), r * Math.sin(P.th * DEG), 0]);
+    ctx.fillStyle = UI.css("--c-rouge"); ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(pd[0], pd[1], 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  });
+  const v = new UI.View3D(c3, { az: -62, el: 28, zoom: 0.34 });
+
+  const cs = UI.canvas("#ps", (ctx, w, h) => {
+    pl.frame(ctx, w, h);
+    pl.hline(DIFF.att(P.b, DIFF.md([P.lp, P.lt, P.lt])), { color: UI.css("--muted"), dash: [3, 4], width: 1, label: "e^(−b·MD)" });
+    pl.func((x) => DIFF.att(P.b, adc(x)), { color: UI.css("--c-rouge"), width: 2.4 });
+    pl.vline(P.th, { color: UI.css("--ink"), width: 1.2 });
+    pl.dot(P.th, DIFF.att(P.b, adc(P.th)), { color: UI.css("--c-rouge"), r: 5, label: UI.fmt(DIFF.att(P.b, adc(P.th)), 2), bold: true });
+  });
+  const pl = new UI.Plot(cs, { x: { min: 0, max: 180, ticks: [0, 45, 90, 135, 180], label: "θ (°)" }, y: { min: 0, max: 1.05, label: "S / S₀" }, pad: { l: 46, r: 12, t: 10, b: 36 } });
+
+  function redraw() {
+    c3.redraw(); cs.redraw();
+    const l = [P.lp, P.lt, P.lt];
+    UI.$("#ro").innerHTML = t(
+      `ADC dans cette direction = <b>${UI.fmt(adc(P.th), 2)}</b> · diffusivité moyenne MD = <b>${UI.fmt(DIFF.md(l), 2)}</b> × 10⁻³ mm²/s · anisotropie FA = <b>${UI.fmt(DIFF.fa(l), 2)}</b>`,
+      `ADC along this direction = <b>${UI.fmt(adc(P.th), 2)}</b> · mean diffusivity MD = <b>${UI.fmt(DIFF.md(l), 2)}</b> × 10⁻³ mm²/s · anisotropy FA = <b>${UI.fmt(DIFF.fa(l), 2)}</b>`);
+    btns.forEach((bt, i) => { const o = PRESETS[i][1]; bt.classList.toggle("on", o.lp === P.lp && o.lt === P.lt); });
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); s1.set(P.lp, true); s2.set(P.lt, true); s3.set(P.th, true); s4.set(P.b, true); redraw(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="A stroke seen by four MRI contrasts">Un AVC vu par quatre contrastes IRM</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  .imgs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+  .pan { padding: 8px 8px 6px; }
+  .pan .tete { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .pan h4 { margin: 0; font-size: 13.5px; }
+  .pan .seq { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pan .im { width: 100%; aspect-ratio: 1 / 1; height: auto; margin-top: 5px; border-radius: 6px; overflow: hidden; background: #000; }
+  .pan .ro { font-size: 12px; color: var(--ink2); margin-top: 5px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .badge { font-weight: 600; font-size: 11.5px; padding: 0 7px; border-radius: 9px; white-space: nowrap; }
+  .badge.ok { color: #fff; background: var(--t-mu); } .badge.non { color: #fff; background: var(--c-rouge); } .badge.bof { color: #222; background: var(--t-gr); }
+  .val { margin-top: 8px; padding: 8px 10px; }
+  .val table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .val td, .val th { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--border); }
+  .val td:first-child, .val th:first-child { text-align: left; }
+  .val th { color: var(--ink2); font-weight: 600; }
+  .val .note { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="imgs" id="imgs"></div>
+<div class="card val" id="val"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/brainweb-coupe.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ tissus (3 T)
+  // Substance blanche et grise : Stanisz et al. 2005 (T1 1084 / 1820 ms, T2 69 / 99 ms) ; LCR ≈ 4300 / 2000 ms ;
+  // graisse du scalp ≈ 380 / 130 ms ; muscle et peau ≈ 1400 / 45 ms ; os cortical quasi sans signal. ADC en 10⁻³ mm²/s.
+  const TISSU = {
+    sb:   { pd: 0.69, t1: 1084, t2: 69, adc: 0.75 },
+    sg:   { pd: 0.80, t1: 1820, t2: 99, adc: 0.85 },
+    lcr:  { pd: 1.00, t1: 4300, t2: 2000, adc: 3.0 },
+    gras: { pd: 0.90, t1: 380, t2: 130, adc: 0.01 },
+    peau: { pd: 0.70, t1: 1400, t2: 45, adc: 1.5 },
+    os:   { pd: 0.05, t1: 250, t2: 5, adc: 0 },
+  };
+  // Évolution de la lésion (facteurs appliqués à la substance blanche et grise touchées), ordres de grandeur
+  // d'après Lansberg et al. 2001 : ADC minimal les premiers jours, normal vers 10 jours puis au-dessus ;
+  // T1 et T2 qui s'allongent avec l'œdème vasogénique.
+  const TEMPS = [
+    ["2h", t("2 heures", "2 hours"), { adc: 0.65, t1: 1.00, t2: 1.00, pd: 1.00 }],
+    ["12h", t("12 heures", "12 hours"), { adc: 0.55, t1: 1.08, t2: 1.15, pd: 1.04 }],
+    ["3j", t("3 jours", "3 days"), { adc: 0.55, t1: 1.20, t2: 1.35, pd: 1.08 }],
+    ["10j", t("10 jours", "10 days"), { adc: 1.00, t1: 1.30, t2: 1.50, pd: 1.10 }],
+    ["3m", t("3 mois", "3 months"), { adc: 1.90, t1: 1.70, t2: 2.20, pd: 1.15 }],
+  ];
+  const P = { temps: "2h" };
+  const facteurs = () => TEMPS.find((x) => x[0] === P.temps)[2];
+  const lese = (k, F) => { const q = TISSU[k]; return { pd: q.pd * F.pd, t1: q.t1 * F.t1, t2: q.t2 * F.t2, adc: q.adc * F.adc }; };
+
+  // ------------------------------------------------------------------ séquences
+  const SEQ = [
+    { k: "t1", nom: "T1", seq: "TR 500, TE 10 ms",
+      S: (q) => q.pd * (1 - Math.exp(-500 / q.t1)) * Math.exp(-10 / q.t2) },
+    { k: "t2", nom: "T2", seq: "TR 4000, TE 100 ms",
+      S: (q) => q.pd * (1 - Math.exp(-4000 / q.t1)) * Math.exp(-100 / q.t2) },
+    { k: "dwi", nom: t("Diffusion", "Diffusion"), seq: "b = 1000 s/mm²",
+      S: (q, k) => (k === "gras" ? 0.03 : 1) * q.pd * (1 - Math.exp(-5000 / q.t1)) * Math.exp(-80 / q.t2) * Math.exp(-1 * q.adc) },
+    { k: "adc", nom: t("Carte d'ADC", "ADC map"), seq: "ln(S₀/S)/b",
+      S: (q, k) => (k === "gras" || k === "os" || k === "peau" ? 0 : q.adc) },
+  ];
+  // fenêtre de chaque contraste, fixée sur le cerveau sain (elle ne change pas avec le temps)
+  SEQ.forEach((s) => {
+    const w = s.S(TISSU.sb, "sb"), g = s.S(TISSU.sg, "sg"), c = s.S(TISSU.lcr, "lcr");
+    s.hi = s.k === "adc" ? 3.2 : s.k === "t1" ? w * 1.3 : s.k === "t2" ? c * 0.95 : Math.max(w, g) * 2.3;
+  });
+
+  // ------------------------------------------------------------------ anatomie : une vraie coupe de cerveau
+  // Coupe axiale du modèle anatomique BrainWeb (McGill), 1 mm, au niveau des noyaux gris et de l'insula :
+  // pour chaque pixel, la fraction occupée par chaque tissu (lib/brainweb-coupe.js).
+  const N = BRAINWEB.n;
+  const CLES = ["sb", "sg", "lcr", "gras", "os", "peau"], F = {};
+  CLES.forEach((k) => {
+    const bin = atob(BRAINWEB.cartes[k]), a = new Float32Array(N * N);
+    for (let p = 0; p < N * N; p++) a[p] = bin.charCodeAt(p) / 255;
+    F[k] = a;
+  });
+  // centre du cerveau (barycentre de la substance blanche et grise)
+  let cx = 0, cy = 0, m = 0;
+  for (let p = 0; p < N * N; p++) { const w = F.sb[p] + F.sg[p]; cx += w * (p % N); cy += w * Math.floor(p / N); m += w; }
+  cx /= m; cy /= m;
+  // lésion : territoire sylvien gauche (à droite de l'image), du cortex jusqu'aux noyaux gris, bord irrégulier
+  const fL = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x - cx, dy = y - cy, phi = Math.atan2(dy, dx), r = Math.hypot(dx, dy);
+    const wa = UI.clamp((0.62 + 0.08 * Math.sin(6 * phi + 1) - Math.abs(phi + 0.08)) / 0.12, 0, 1);
+    const wr = UI.clamp((r - 30 - 4 * Math.sin(5 * phi + 2)) / 6, 0, 1);
+    fL[y * N + x] = dx > 0 ? wa * wr : 0;
+  }
+  // texture douce du tissu et bruit de l'image (en module), fixes pour comparer les temps
+  const TEX = new Float32Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const u = (2 * i + 1) / N - 1, v = (2 * j + 1) / N - 1;
+    TEX[j * N + i] = 1 + 0.025 * Math.sin(9 * u + 1.7) * Math.cos(7 * v - 0.4) + 0.02 * Math.sin(17 * v + 5 * u) - 0.04 * (u * u + v * v);
+  }
+  const BRUIT = (() => { let s = 12345; const un = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return (s + 1) / 0x80000000; }; const n = () => Math.sqrt(-2 * Math.log(un())) * Math.cos(2 * Math.PI * un()); return SEQ.map(() => { const a = new Float32Array(N * N * 2); for (let i = 0; i < a.length; i++) a[i] = n(); return a; }); })();
+
+  function image(si) {
+    const s = SEQ[si], Fz = facteurs(), out = new Float32Array(N * N), sg = 0.011 * s.hi;
+    const sv = {}; CLES.forEach((k) => { sv[k] = s.S(TISSU[k], k); });
+    const lW = s.S(lese("sb", Fz), "sb"), lG = s.S(lese("sg", Fz), "sg");
+    for (let p = 0; p < N * N; p++) {
+      const L = fL[p];
+      let v = F.sb[p] * ((1 - L) * sv.sb + L * lW) + F.sg[p] * ((1 - L) * sv.sg + L * lG) + F.lcr[p] * sv.lcr + F.gras[p] * sv.gras + F.os[p] * sv.os + F.peau[p] * sv.peau;
+      if (s.k === "adc") { out[p] = v; continue; }
+      v *= TEX[p];
+      out[p] = Math.hypot(v + sg * BRUIT[si][2 * p], sg * BRUIT[si][2 * p + 1]);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ panneaux
+  const PAN = SEQ.map((s, si) => {
+    const card = UI.el("div", { class: "card pan" });
+    card.appendChild(UI.el("div", { class: "tete" }, [UI.el("h4", { html: s.nom }), UI.el("span", { class: "seq", html: s.seq })]));
+    const box = UI.el("div", { class: "plot im" }); card.appendChild(box);
+    const ro = UI.el("div", { class: "ro" }); card.appendChild(ro);
+    UI.$("#imgs").appendChild(card);
+    const cv = UI.canvas(box, (ctx, w, h) => {
+      UI.image(ctx, image(si), N, N, { x: 0, y: 0, w, h }, { lo: 0, hi: s.hi });
+      UI.text(ctx, t("D", "R"), 7, h - 10, { size: 10.5, color: "#bbb" });
+      UI.text(ctx, t("G", "L"), w - 7, h - 10, { size: 10.5, color: "#bbb", align: "right" });
+    });
+    return { s, cv, ro };
+  });
+  const badge = (c) => (Math.abs(c) < 0.05 ? `<span class="badge non">${t("invisible", "invisible")}</span>` : Math.abs(c) < 0.12 ? `<span class="badge bof">${t("à peine", "barely")}</span>` : `<span class="badge ok">${t("visible", "visible")}</span>`);
+  function lire() {
+    const Fz = facteurs();
+    PAN.forEach(({ s, ro }) => {
+      const n = s.S(TISSU.sb, "sb"), l = s.S(lese("sb", Fz), "sb"), c = l / n - 1;
+      const pc = `${c >= 0 ? "+" : "−"}${UI.fmt(Math.abs(100 * c), 0)} %`;
+      ro.innerHTML = s.k === "adc"
+        ? `<span>${t(`lésion ${UI.fmt(l, 2)} · saine ${UI.fmt(n, 2)}`, `lesion ${UI.fmt(l, 2)} · healthy ${UI.fmt(n, 2)}`)}</span>${badge(c)}`
+        : `<span>${t(`lésion ${pc}`, `lesion ${pc}`)}</span>${badge(c)}`;
+    });
+    const q = TISSU.sb, l = lese("sb", Fz);
+    const td = (a, b, d) => `<td>${UI.fmt(a, d)}</td><td><b>${UI.fmt(b, d)}</b></td>`;
+    UI.$("#val").innerHTML = `<table><tr><th>${t("Substance blanche", "White matter")}</th><th colspan="2">T1 (ms)</th><th colspan="2">T2 (ms)</th><th colspan="2">${t("eau", "water")}</th><th colspan="2">ADC</th></tr>` +
+      `<tr><td>${t("saine · lésion", "healthy · lesion")}</td>${td(q.t1, l.t1, 0)}${td(q.t2, l.t2, 0)}${td(q.pd, l.pd, 2)}${td(q.adc, l.adc, 2)}</tr></table>` +
+      `<div class="note">${t("Valeurs à 3 T utilisées pour calculer les images. ADC en 10⁻³ mm²/s, eau en densité de protons relative.", "3 T values used to compute the images. ADC in 10⁻³ mm²/s, water as relative proton density.")}</div>`;
+    const TX = {
+      "2h": [t("2 heures : œdème cytotoxique", "2 hours: cytotoxic edema"), t("L'eau passe dans les cellules, mais sa quantité ne change pas : T1 et T2 ne voient rien. Seule la diffusion voit la lésion, claire sur l'image de diffusion, sombre sur la carte d'ADC. Une lésion visible en diffusion mais pas encore en T2 (en clinique, en FLAIR) signe un AVC de moins de 4 h 30 environ, la fenêtre de la thrombolyse.", "Water moves into the cells, but its amount does not change: T1 and T2 see nothing. Only diffusion sees the lesion, bright on the diffusion image, dark on the ADC map. A lesion visible on diffusion but not yet on T2 (clinically, on FLAIR) indicates a stroke less than about 4.5 hours old, the thrombolysis window.")],
+      "12h": [t("12 heures : l'œdème vasogénique commence", "12 hours: vasogenic edema begins"), t("La barrière hémato-encéphalique cède et de l'eau entre dans le tissu : le T2 commence à montrer la lésion. L'ADC reste bas.", "The blood-brain barrier gives way and water enters the tissue: T2 starts to show the lesion. The ADC stays low.")],
+      "3j": [t("3 jours : œdème maximal", "3 days: maximal edema"), t("La lésion est nette en T2 et en diffusion. En T1, elle reste discrète : l'allongement de T1 la rend plus sombre, mais l'eau en plus la rend plus claire, et les deux effets se compensent en partie.", "The lesion is clear on T2 and diffusion. On T1 it stays subtle: the longer T1 makes it darker, but the extra water makes it brighter, and the two effects partly cancel.")],
+      "10j": [t("10 jours : pseudo-normalisation", "10 days: pseudo-normalization"), t("L'ADC est revenu à la valeur normale : la carte d'ADC ne voit plus rien, alors que le tissu est mort. L'image de diffusion reste claire, parce qu'elle est aussi pondérée en T2 (« T2 shine-through »).", "The ADC is back to normal: the ADC map sees nothing, although the tissue is dead. The diffusion image stays bright because it is also T2-weighted ('T2 shine-through').")],
+      "3m": [t("3 mois : cicatrice", "3 months: scar"), t("Le tissu détruit est remplacé par du liquide : l'ADC dépasse la normale, la lésion est claire en T2 et sombre en T1.", "The destroyed tissue is replaced by fluid: the ADC exceeds normal, the lesion is bright on T2 and dark on T1.")],
+    }[P.temps];
+    UI.$("#story").innerHTML = `<span class="step">${TX[0]}</span>${TX[1]}`;
+  }
+  const sT = UI.seg("#ctl", { label: t("Temps depuis le début de l'AVC", "Time since stroke onset"), options: TEMPS.map((x) => [x[0], x[1]]), value: P.temps, onChange: (v) => { P.temps = v; maj(); } });
+  function maj() { PAN.forEach((p) => p.cv.redraw()); lire(); }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sT.set(P.temps, true); maj(); };
+})();
+</script>
+</body>
+</html>

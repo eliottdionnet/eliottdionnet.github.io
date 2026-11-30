@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Adding up the spins of a voxel">Additionner les spins d'un voxel</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pc { height: 300px; } #pm { height: 300px; } </style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Guided tour:">Parcours guidé :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 id="hc"></h4>
+    <div class="plot" id="pc"></div>
+    <div class="note" id="nc"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Length of the sum versus the spread of the phases">Longueur de la somme selon la dispersion des phases</h4>
+    <div class="plot" id="pm"></div>
+    <div class="readout" id="ro"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t, N = 300;
+  const P = { bD: 0.8, mu: 0, vue: "cercle" };
+  let graine = 3, etape = 2;
+  let z;                                         // N phases gaussiennes centrées réduites (tirage fixe)
+  function tirer() {
+    const r = DIFF.rng(graine); z = new Float32Array(N);
+    for (let i = 0; i < N; i++) z[i] = r.gauss();
+    // moyenne nulle et variance 1 exactement : le tirage ne s'écarte de la théorie que par sa forme
+    let m = 0, v = 0; for (const x of z) m += x / N; for (const x of z) v += (x - m) ** 2 / N;
+    for (let i = 0; i < N; i++) z[i] = (z[i] - m) / Math.sqrt(v);
+  }
+  const sigma = () => Math.sqrt(2 * P.bD);       // <φ²> = 2bD  (eq-sb et eq-moyenne-phase)
+  const phases = () => Array.from(z, (v) => P.mu + sigma() * v);
+  function somme() {
+    let c = 0, s = 0;
+    for (const p of phases()) { c += Math.cos(p); s += Math.sin(p); }
+    return { re: c / N, im: s / N, mod: Math.hypot(c, s) / N, arg: Math.atan2(s, c) };
+  }
+
+  const sB = UI.slider("#ctl", { label: t("Pondération b·D", "Weighting b·D"), min: 0, max: 3, step: 0.02, value: P.bD,
+    fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.bD = v; etape = 0; redraw(); } });
+  const sM = UI.slider("#ctl", { label: t("Phase commune (mouvement d'ensemble)", "Common phase (bulk motion)"), min: -180, max: 180, step: 1, value: 0, unit: "°",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.mu = v * UI.DEG; etape = 0; redraw(); } });
+  const sV = UI.seg("#ctl", { label: t("Vue", "View"), value: P.vue, options: [["cercle", t("Sur le cercle", "On the circle")], ["chaine", t("Bout à bout", "Tip to tail")]],
+    onChange: (v) => { P.vue = v; redraw(); } });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.button(bx, t("Nouveau tirage", "New draw"), () => { graine++; tirer(); redraw(); }, "btn");
+
+  const PRESETS = [
+    [t("① Spins en phase", "① Spins in phase"), { bD: 0, mu: 0 }],
+    [t("② Substance blanche, b = 1000", "② White matter, b = 1000"), { bD: 0.7, mu: 0 }],
+    [t("③ LCR, b = 1000", "③ CSF, b = 1000"), { bD: 3, mu: 0 }],
+    [t("④ Mouvement d'ensemble", "④ Bulk motion"), { bD: 0.7, mu: 100 * UI.DEG }],
+  ];
+  const btns = PRESETS.map(([lab, o], i) => UI.button("#pre", lab, () => {
+    Object.assign(P, o); sB.set(P.bD, true); sM.set(P.mu / UI.DEG, true); etape = i + 1; redraw();
+  }, "btn"));
+
+  const hex = (c) => { c = c.replace("#", ""); return [0, 2, 4].map((k) => parseInt(c.slice(k, k + 2), 16)); };
+  function couleur(u) {
+    u = UI.clamp(u, -1, 1);
+    const a = hex(UI.css(u < 0 ? "--neg" : "--pos")), m = hex(UI.css("--mid")), f = Math.abs(u);
+    return `rgb(${[0, 1, 2].map((k) => Math.round(m[k] + (a[k] - m[k]) * f)).join(",")})`;
+  }
+
+  // ------------------------------------------------------------ plan complexe
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    const S = somme(), ph = phases(), ink = UI.css("--ink");
+    const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.40;
+    ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx - R * 1.15, cy); ctx.lineTo(cx + R * 1.15, cy); ctx.moveTo(cx, cy - R * 1.15); ctx.lineTo(cx, cy + R * 1.15); ctx.stroke();
+    UI.text(ctx, "Mx", cx + R * 1.15 - 2, cy + 12, { align: "right", color: UI.css("--muted"), size: 11 });
+    UI.text(ctx, "My", cx + 6, cy - R * 1.15 + 6, { color: UI.css("--muted"), size: 11 });
+    if (P.vue === "cercle") {
+      ctx.strokeStyle = UI.css("--grid"); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = 0.5;
+      ph.forEach((p, i) => { ctx.strokeStyle = couleur(z[i] / 2.2); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + R * Math.cos(p), cy - R * Math.sin(p)); ctx.stroke(); });
+      ctx.globalAlpha = 1;
+      ph.forEach((p, i) => { ctx.fillStyle = couleur(z[i] / 2.2); ctx.beginPath(); ctx.arc(cx + R * Math.cos(p), cy - R * Math.sin(p), 2.6, 0, 2 * Math.PI); ctx.fill(); });
+      UI.arrow(ctx, cx, cy, cx + R * S.re, cy - R * S.im, UI.css("--m-sum"), 3.2, 11);
+    } else {
+      // chaîne : chaque spin ajoute un vecteur de longueur 1/N. En phase, la chaîne mesure 1,9 R ;
+      // quand elle s'enroule on agrandit l'échelle (au plus ×8) pour qu'elle reste lisible.
+      const pts = [[0, 0]];
+      ph.forEach((p) => { const [a, b] = pts[pts.length - 1]; pts.push([a + Math.cos(p) / N, b + Math.sin(p) / N]); });
+      const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      const lx = Math.min(...xs), hx = Math.max(...xs), ly = Math.min(...ys), hy = Math.max(...ys);
+      const zoom = Math.min(8, 1 / Math.max(hx - lx, hy - ly, 1e-9));
+      const sc = 1.9 * R * zoom, ox = cx - sc * (lx + hx) / 2, oy = cy + sc * (ly + hy) / 2;
+      const X = (q) => ox + sc * q[0], Y = (q) => oy - sc * q[1];
+      ctx.lineWidth = 1.6;
+      for (let i = 1; i < pts.length; i++) { ctx.strokeStyle = couleur(z[i - 1] / 2.2); ctx.beginPath(); ctx.moveTo(X(pts[i - 1]), Y(pts[i - 1])); ctx.lineTo(X(pts[i]), Y(pts[i])); ctx.stroke(); }
+      const e = pts[pts.length - 1];
+      UI.arrow(ctx, X(pts[0]), Y(pts[0]), X(e), Y(e), UI.css("--m-sum"), 3, 11);
+      ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(X(pts[0]), Y(pts[0]), 3.5, 0, 2 * Math.PI); ctx.fill();
+      if (zoom > 1.05) UI.text(ctx, t("échelle agrandie ×", "scale enlarged ×") + UI.fmt(zoom, 1), 8, h - 10, { color: UI.css("--muted"), size: 11 });
+    }
+    UI.text(ctx, "|S|/S₀ = " + UI.fmt(S.mod, 2), w - 8, 14, { align: "right", color: ink, size: 12.5, weight: "600", halo: true });
+    UI.text(ctx, t("phase de S = ", "phase of S = ") + UI.fmt(S.arg / UI.DEG, 0) + "°", w - 8, 32, { align: "right", color: UI.css("--ink2"), size: 11.5, halo: true });
+  });
+
+  // ------------------------------------------------------------ |somme| en fonction de bD
+  const cm = UI.canvas("#pm", (ctx, w, h) => {
+    pl.frame(ctx, w, h);
+    pl.func((x) => Math.exp(-x), { color: UI.css("--c-violet"), width: 2.2 });
+    pl.label(1.9, Math.exp(-1.9), "e^(−bD) = e^(−⟨φ²⟩/2)", { dx: 6, dy: -12, color: UI.css("--c-violet") });
+    // points simulés pour le tirage courant
+    const xs = [], ys = [], keep = P.bD;
+    for (let i = 0; i <= 30; i++) { P.bD = 3 * i / 30; xs.push(P.bD); ys.push(somme().mod); }
+    P.bD = keep;
+    xs.forEach((x, i) => pl.dot(x, ys[i], { color: UI.css("--muted"), r: 2.4 }));
+    pl.vline(P.bD, { color: UI.css("--ink"), width: 1.2 });
+    pl.dot(P.bD, somme().mod, { color: UI.css("--m-sum"), r: 5.5, label: UI.fmt(somme().mod, 2), bold: true });
+  });
+  const pl = new UI.Plot(cm, { x: { min: 0, max: 3, label: t("b·D  (= ⟨φ²⟩ / 2)", "b·D  (= ⟨φ²⟩ / 2)") }, y: { min: 0, max: 1.05, label: "|S| / S₀" }, pad: { l: 46, r: 14, t: 10, b: 36 } });
+
+  function story() {
+    let step, txt;
+    const S = somme();
+    if (Math.abs(P.mu) > 0.2 && P.bD > 0.05) {
+      step = t("Mouvement d'ensemble", "Bulk motion");
+      txt = t(`Tout l'éventail a tourné d'un même angle : la flèche noire pointe ailleurs, mais sa longueur (${UI.fmt(S.mod, 2)}) est exactement celle qu'elle avait sans rotation. Un déplacement commun à tous les spins change la phase du signal, pas son module. Seule la dispersion compte.`,
+              `The whole fan has turned by the same angle: the black arrow points elsewhere, but its length (${UI.fmt(S.mod, 2)}) is exactly what it was without rotation. A displacement shared by all spins changes the phase of the signal, not its magnitude. Only the spread matters.`);
+    } else if (P.bD < 0.02) {
+      step = t("Spins en phase", "Spins in phase");
+      txt = t("Toutes les phases sont nulles, les flèches se superposent et leur moyenne a la longueur 1. C'est le signal sans gradient de diffusion.",
+              "All phases are zero, the arrows lie on top of each other and their average has length 1. This is the signal without diffusion gradient.");
+    } else if (P.bD < 1.6) {
+      step = t("Un éventail", "A fan");
+      txt = t(`Les phases s'étalent autour de zéro avec un écart-type de ${UI.fmt(sigma(), 2)} rad. Les flèches tirent dans des directions un peu différentes, et leur moyenne raccourcit à ${UI.fmt(S.mod, 2)}. Les contributions de part et d'autre de zéro se compensent en partie, d'où une somme qui reste dirigée selon Mx.`,
+              `The phases spread around zero with a standard deviation of ${UI.fmt(sigma(), 2)} rad. The arrows pull in slightly different directions, and their average shrinks to ${UI.fmt(S.mod, 2)}. Contributions on either side of zero partly cancel, so the sum stays along Mx.`);
+    } else {
+      step = t("Presque plus rien", "Almost nothing left");
+      txt = t(`Avec un écart-type de ${UI.fmt(sigma(), 2)} rad, les phases font presque le tour du cercle. En vue « bout à bout », la chaîne s'enroule sur elle-même comme une marche aléatoire et revient près de son point de départ. Il ne reste que ${UI.fmt(S.mod, 2)} du signal.`,
+              `With a standard deviation of ${UI.fmt(sigma(), 2)} rad, the phases almost wrap around the circle. In the "tip to tail" view the chain curls up like a random walk and ends near its starting point. Only ${UI.fmt(S.mod, 2)} of the signal is left.`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  function redraw() {
+    UI.$("#hc").innerHTML = t("Les " + N + " spins d'un voxel dans le plan transverse", "The " + N + " spins of a voxel in the transverse plane");
+    UI.$("#nc").innerHTML = P.vue === "cercle"
+      ? t("Chaque point est la pointe de l'aimantation d'un spin, de longueur 1. La flèche noire est leur moyenne.", "Each dot is the tip of one spin's magnetization, of length 1. The black arrow is their average.")
+      : t("Les mêmes vecteurs placés bout à bout. La flèche noire va du début à la fin de la chaîne : c'est la somme.", "The same vectors placed tip to tail. The black arrow goes from the start to the end of the chain: it is the sum.");
+    cc.redraw(); cm.redraw(); story();
+    UI.$("#ro").innerHTML = t(
+      `Écart-type des phases σ = ${UI.fmt(sigma(), 2)} rad · ce tirage : |S|/S₀ = <b>${UI.fmt(somme().mod, 3)}</b> · théorie e^(−σ²/2) = <b>${UI.fmt(Math.exp(-P.bD), 3)}</b>`,
+      `Standard deviation of the phases σ = ${UI.fmt(sigma(), 2)} rad · this draw: |S|/S₀ = <b>${UI.fmt(somme().mod, 3)}</b> · theory e^(−σ²/2) = <b>${UI.fmt(Math.exp(-P.bD), 3)}</b>`);
+    btns.forEach((b, i) => b.classList.toggle("on", etape === i + 1));
+  }
+  tirer(); redraw();
+  window.__etat = (o) => { Object.assign(P, o); if (o.mu != null) P.mu = o.mu * UI.DEG; sB.set(P.bD, true); sM.set(P.mu / UI.DEG, true); sV.set(P.vue, true); etape = 0; redraw(); };
+})();
+</script>
+</body>
+</html>

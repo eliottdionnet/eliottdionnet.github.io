@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Random walk of water molecules">Marche aléatoire des molécules d'eau</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #box { height: 330px; } #pm { height: 150px; } #ph { height: 150px; }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 id="hbox"></h4>
+    <div class="plot" id="box"></div>
+    <div class="note" id="nbox"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Mean squared displacement along x">Déplacement quadratique moyen selon x</h4>
+    <div class="plot" id="pm"></div>
+    <h4 style="margin-top:6px" id="hh"></h4>
+    <div class="plot" id="ph"></div>
+  </div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const TMAX = 60, DT = 0.25, NS = Math.round(TMAX / DT), N = 600, VIEW = 42;
+  const P = { D: 1.0, a: 12, mode: UI.param("mode") === "restreint" ? "r" : "l" };
+  let tt = TMAX;
+
+  const rnd = DIFF.rng(11);
+  const gx = new Float32Array(N * NS), gy = new Float32Array(N * NS), u0 = new Float32Array(N), v0 = new Float32Array(N);
+  for (let i = 0; i < gx.length; i++) { gx[i] = rnd.gauss(); gy[i] = rnd.gauss(); }
+  for (let i = 0; i < N; i++) { u0[i] = rnd() - 0.5; v0[i] = rnd() - 0.5; }
+  const X = new Float32Array(N * (NS + 1)), Y = new Float32Array(N * (NS + 1)), MSD = new Float32Array(NS + 1);
+
+  function simuler() {
+    const pas = Math.sqrt(2 * P.D * DT), R = P.mode === "r", h = P.a / 2;
+    for (let i = 0; i < N; i++) {
+      const o = i * (NS + 1);
+      X[o] = R ? u0[i] * P.a : 0; Y[o] = R ? v0[i] * 2 * VIEW : 0;
+      for (let k = 0; k < NS; k++) {
+        let x = X[o + k] + pas * gx[i * NS + k];
+        if (R) { for (let j = 0; j < 8 && (x > h || x < -h); j++) x = x > h ? 2 * h - x : -2 * h - x; }   // parois réfléchissantes
+        X[o + k + 1] = x; Y[o + k + 1] = Y[o + k] + pas * gy[i * NS + k];
+      }
+    }
+    for (let k = 0; k <= NS; k++) {
+      let s = 0;
+      for (let i = 0; i < N; i++) { const d = X[i * (NS + 1) + k] - X[i * (NS + 1)]; s += d * d; }
+      MSD[k] = s / N;
+    }
+  }
+  const msdTheo = (x) => (P.mode === "r" ? DIFF.msdPlans(x, P.D, P.a) : 2 * P.D * x);
+
+  // ------------------------------------------------------------ contrôles
+  const anim = new UI.Anim((dt) => {
+    tt += dt * TMAX / 8;
+    if (tt >= TMAX) { tt = TMAX; sT.set(tt, true); redraw(); return false; }
+    sT.set(tt, true); redraw();
+  });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); tt = 0; sT.set(0, true); redraw(); anim.play(); }, "btn");
+  const sM = UI.seg("#ctl", { label: t("Milieu", "Medium"), value: P.mode, options: [["l", t("Libre", "Free")], ["r", t("Entre deux parois", "Between two walls")]],
+    onChange: (v) => { P.mode = v; simuler(); redraw(); } });
+  const sT = UI.slider("#ctl", { label: t("Temps de diffusion t", "Diffusion time t"), min: 0, max: TMAX, step: DT, value: tt, unit: "ms",
+    fmt: (v) => UI.fmt(v, 1), onInput: (v) => { anim.pause(); tt = v; redraw(); } });
+  const sD = UI.slider("#ctl", { label: t("Coefficient de diffusion D", "Diffusion coefficient D"), min: 0.2, max: 3, step: 0.05, value: P.D, unit: "µm²/ms",
+    fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D = v; simuler(); redraw(); } });
+  const sA = UI.slider("#ctl", { label: t("Distance entre les parois a", "Wall spacing a"), min: 3, max: 40, step: 1, value: P.a, unit: "µm",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.a = v; if (P.mode === "r") { simuler(); redraw(); } } });
+
+  // ------------------------------------------------------------ boîte 2D
+  const cb = UI.canvas("#box", (ctx, w, h) => {
+    const s = Math.min(w, h) / (2 * VIEW), cx = w / 2, cy = h / 2, k = Math.min(NS, Math.round(tt / DT));
+    const PX = (x) => cx + s * x, PY = (y) => cy - s * y;
+    ctx.save(); ctx.beginPath(); ctx.rect(cx - s * VIEW, cy - s * VIEW, 2 * s * VIEW, 2 * s * VIEW); ctx.clip();
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(0, 0, w, h);
+    if (P.mode === "r") {
+      ctx.fillStyle = UI.css("--wash"); ctx.fillRect(PX(-P.a / 2), 0, s * P.a, h);
+      ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 2.5;
+      [-1, 1].forEach((sg) => { ctx.beginPath(); ctx.moveTo(PX(sg * P.a / 2), 0); ctx.lineTo(PX(sg * P.a / 2), h); ctx.stroke(); });
+    } else {
+      const r = Math.sqrt(4 * P.D * tt);
+      ctx.strokeStyle = UI.css("--c-rouge"); ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(cx, cy, s * r, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+      if (s * r > 14) UI.text(ctx, "√(4Dt) = " + UI.fmt(r, 1) + " µm", cx, cy - s * r - 9, { align: "center", color: UI.css("--c-rouge"), size: 11.5, halo: true });
+    }
+    // trois trajectoires tracées
+    const cols = [UI.css("--t-sb"), UI.css("--t-sg"), UI.css("--c-violet")];
+    [3, 77, 211].forEach((i, j) => {
+      ctx.strokeStyle = cols[j]; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.9; ctx.beginPath();
+      for (let q = 0; q <= k; q++) { const o = i * (NS + 1) + q; q ? ctx.lineTo(PX(X[o]), PY(Y[o])) : ctx.moveTo(PX(X[o]), PY(Y[o])); }
+      ctx.stroke();
+    });
+    ctx.globalAlpha = 0.75; ctx.fillStyle = UI.css("--accent");
+    for (let i = 0; i < N; i++) { const o = i * (NS + 1) + k; ctx.beginPath(); ctx.arc(PX(X[o]), PY(Y[o]), 1.9, 0, 2 * Math.PI); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.restore();
+    ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1; ctx.strokeRect(cx - s * VIEW + 0.5, cy - s * VIEW + 0.5, 2 * s * VIEW - 1, 2 * s * VIEW - 1);
+    // échelle
+    const x0 = cx - s * VIEW + 10, y0 = cy + s * VIEW - 12;
+    ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + 10 * s, y0); ctx.stroke();
+    UI.text(ctx, "10 µm", x0 + 10 * s + 5, y0, { color: UI.css("--ink"), size: 11, halo: true });
+    UI.text(ctx, "t = " + UI.fmt(tt, 1) + " ms", cx + s * VIEW - 8, cy - s * VIEW + 12, { align: "right", color: UI.css("--ink"), size: 12.5, weight: "600", halo: true });
+  });
+
+  // ------------------------------------------------------------ MSD
+  const cm = UI.canvas("#pm", (ctx, w, h) => {
+    const top = P.mode === "r" ? Math.max(1.5 * P.a * P.a / 6, 20) : Math.max(2 * P.D * TMAX * 1.1, 20);
+    pm.y = { min: 0, max: top, label: "⟨Δx²⟩ (µm²)" };
+    pm.frame(ctx, w, h);
+    pm.func((x) => 2 * P.D * x, { color: UI.css("--muted"), width: 1.4, dash: [4, 4] });
+    pm.label(TMAX * 0.3, Math.min(top * 0.9, 2 * P.D * TMAX * 0.3), "2Dt", { color: UI.css("--muted"), dx: -6, dy: -8, align: "right" });
+    if (P.mode === "r") { pm.hline(P.a * P.a / 6, { color: UI.css("--c-rouge"), dash: [3, 4], width: 1, label: "a²/6 = " + UI.fmt(P.a * P.a / 6, 1) + " µm²" }); pm.func(msdTheo, { color: UI.css("--c-rouge"), width: 1.6 }); }
+    const k = Math.min(NS, Math.round(tt / DT)), xs = [], ys = [];
+    for (let j = 0; j <= k; j++) { xs.push(j * DT); ys.push(MSD[j]); }
+    pm.line(xs, ys, { color: UI.css("--accent"), width: 2.4 });
+    pm.dot(k * DT, MSD[k], { color: UI.css("--accent") });
+  });
+  const pm = new UI.Plot(cm, { x: { min: 0, max: TMAX, label: "t (ms)" }, y: { min: 0, max: 1 }, pad: { l: 50, r: 12, t: 8, b: 34 } });
+
+  // ------------------------------------------------- histogramme (libre) ou D apparent (restreint)
+  const NB = 31;
+  const ch = UI.canvas("#ph", (ctx, w, h) => {
+    const k = Math.min(NS, Math.round(tt / DT));
+    if (P.mode === "l") {
+      const lim = 30, bw = 2 * lim / NB, hist = new Float32Array(NB);
+      for (let i = 0; i < N; i++) { const b = Math.floor((X[i * (NS + 1) + k] + lim) / bw); if (b >= 0 && b < NB) hist[b] += 1 / (N * bw); }
+      const sg = Math.sqrt(2 * P.D * Math.max(tt, 0.05));
+      const gauss = (x) => Math.exp(-x * x / (2 * sg * sg)) / (sg * Math.sqrt(2 * Math.PI));
+      ph.x = { min: -lim, max: lim, label: t("déplacement Δx (µm)", "displacement Δx (µm)") };
+      ph.y = { min: 0, max: Math.max(0.12, Math.min(0.5, gauss(0) * 1.15)), label: t("densité", "density") };
+      ph.frame(ctx, w, h); ph.clip();
+      ctx.fillStyle = UI.css("--accent"); ctx.globalAlpha = 0.45;
+      for (let b = 0; b < NB; b++) { const xa = ph.X(-lim + b * bw), xb = ph.X(-lim + (b + 1) * bw), y = ph.Y(hist[b]); ctx.fillRect(xa + 0.5, y, xb - xa - 1, ph.B - y); }
+      ctx.globalAlpha = 1; ph.unclip();
+      ph.func(gauss, { color: UI.css("--ink"), width: 1.8, n: 300 });
+      ph.label(sg, gauss(sg), "σ = √(2Dt) = " + UI.fmt(sg, 1) + " µm", { dx: 6, color: UI.css("--ink") });
+    } else {
+      ph.x = { min: 0, max: TMAX, label: "t (ms)" };
+      ph.y = { min: 0, max: P.D * 1.15, label: "D app. (µm²/ms)" };
+      ph.frame(ctx, w, h);
+      ph.hline(P.D, { color: UI.css("--muted"), dash: [4, 4], width: 1, label: t("D libre", "free D") });
+      ph.func((x) => (x < 0.05 ? P.D : msdTheo(x) / (2 * x)), { color: UI.css("--c-rouge"), width: 1.6 });
+      const xs = [], ys = [];
+      for (let j = 2; j <= k; j++) { xs.push(j * DT); ys.push(MSD[j] / (2 * j * DT)); }
+      ph.line(xs, ys, { color: UI.css("--accent"), width: 2.4 });
+      if (k >= 2) ph.dot(k * DT, MSD[k] / (2 * k * DT), { color: UI.css("--accent") });
+    }
+  });
+  const ph = new UI.Plot(ch, { x: { min: -30, max: 30 }, y: { min: 0, max: 1 }, pad: { l: 50, r: 12, t: 8, b: 34 } });
+
+  function redraw() {
+    const R = P.mode === "r", k = Math.min(NS, Math.round(tt / DT));
+    sA.el.style.opacity = R ? 1 : 0.35;
+    UI.$("#hbox").innerHTML = R ? t("600 molécules entre deux parois imperméables", "600 molecules between two impermeable walls") : t("600 molécules lâchées au même point", "600 molecules released at the same point");
+    UI.$("#nbox").innerHTML = R ? t("Les parois arrêtent le mouvement selon x. Selon y la diffusion reste libre.", "The walls stop the motion along x. Along y diffusion stays free.") : t("Trois trajectoires sont tracées. Le cercle en tirets a pour rayon le déplacement quadratique moyen à deux dimensions.", "Three paths are drawn. The dashed circle has the two-dimensional root-mean-square displacement as its radius.");
+    UI.$("#hh").innerHTML = R ? t("Coefficient de diffusion apparent ⟨Δx²⟩ / 2t", "Apparent diffusion coefficient ⟨Δx²⟩ / 2t") : t("Répartition des déplacements selon x", "Distribution of displacements along x");
+    cb.redraw(); cm.redraw(); ch.redraw();
+    const dapp = tt > 0.4 ? MSD[k] / (2 * tt) : P.D;
+    UI.$("#ro").innerHTML = R
+      ? t(`À t = ${UI.fmt(tt, 1)} ms : ⟨Δx²⟩ = <b>${UI.fmt(MSD[k], 1)} µm²</b> (libre : ${UI.fmt(2 * P.D * tt, 1)}) · D apparent = <b>${UI.fmt(dapp, 2)}</b> pour D = ${UI.fmt(P.D, 2)} µm²/ms · temps pour traverser, a²/2D = ${UI.fmt(P.a * P.a / (2 * P.D), 0)} ms`,
+          `At t = ${UI.fmt(tt, 1)} ms: ⟨Δx²⟩ = <b>${UI.fmt(MSD[k], 1)} µm²</b> (free: ${UI.fmt(2 * P.D * tt, 1)}) · apparent D = <b>${UI.fmt(dapp, 2)}</b> for D = ${UI.fmt(P.D, 2)} µm²/ms · time to cross, a²/2D = ${UI.fmt(P.a * P.a / (2 * P.D), 0)} ms`)
+      : t(`À t = ${UI.fmt(tt, 1)} ms : ⟨Δx²⟩ simulé = <b>${UI.fmt(MSD[k], 1)} µm²</b>, théorie 2Dt = <b>${UI.fmt(2 * P.D * tt, 1)} µm²</b> · déplacement typique √(2Dt) = ${UI.fmt(Math.sqrt(2 * P.D * tt), 1)} µm`,
+          `At t = ${UI.fmt(tt, 1)} ms: simulated ⟨Δx²⟩ = <b>${UI.fmt(MSD[k], 1)} µm²</b>, theory 2Dt = <b>${UI.fmt(2 * P.D * tt, 1)} µm²</b> · typical displacement √(2Dt) = ${UI.fmt(Math.sqrt(2 * P.D * tt), 1)} µm`);
+  }
+  simuler(); redraw();
+  window.__etat = (o, temps) => { anim.pause(); Object.assign(P, o); sM.set(P.mode, true); sD.set(P.D, true); sA.set(P.a, true); simuler(); tt = temps == null ? TMAX : temps; sT.set(tt, true); redraw(); };
+})();
+</script>
+</body>
+</html>

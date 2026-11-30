@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Mystery pore">Pore mystère</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 280px; } .cols { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; } @media (max-width: 500px) { .cols { grid-template-columns: 1fr; } } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div class="controls" id="ctl"></div>
+<div class="cols">
+  <div class="card">
+    <h4 id="titre"></h4>
+    <div class="plot" id="pf"></div>
+    <div class="legend" id="leg"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Your measurements">Vos mesures</h4>
+    <div id="tab"></div>
+    <div class="note" id="budget" style="margin-top:6px"></div>
+  </div>
+</div>
+<div id="rep"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Deux modes :
+  //  - long  : temps de 1 à 200 ms, 4 mesures ; il faut trouver a (aux temps longs, a² = 12 t D(t), éq. eq-r-plafond)
+  //  - court : gradients oscillants seulement (0,2 à 4 ms), 5 mesures ; il faut trouver D₀ et a par la pente en √t (éq. eq-r-court)
+  const COURT = UI.param("mode") === "court";
+  const BUDGET = COURT ? 5 : 4;
+  const P = { graine: +(UI.param("graine") || 3), t: COURT ? 1 : 20, axe: "log" };
+  let pore, mesures = [], revele = false;
+  const vrai = (tt) => RES.dPlans(tt, pore.D0, pore.a);
+
+  function nouveauPore() {
+    const r = DEFI.rng(P.graine * 7907 + (COURT ? 11 : 5));
+    pore = COURT ? { a: Math.round(r.entre(8, 16) * 10) / 10, D0: Math.round(r.entre(1.6, 2.6) * 100) / 100 }
+                 : { a: Math.round(r.entre(5, 15) * 10) / 10, D0: Math.round(r.entre(1.5, 2.5) * 100) / 100 };
+    pore.bruit = DEFI.rng(P.graine * 131 + 7);
+    mesures = []; revele = false;
+    repA.reset(); if (repD) repD.reset(); sol.fermer();
+    maj();
+  }
+  function mesurer() {
+    if (mesures.length >= BUDGET) return;
+    const d = vrai(P.t), s = COURT ? 0.02 : 0.03 * d;
+    mesures.push({ t: P.t, D: d + s * pore.bruit.gauss(), s });
+    mesures.sort((u, v) => u.t - v.t);
+    maj();
+  }
+
+  // ------------------------------------------------------------- contrôles
+  const sT = UI.slider("#ctl", COURT
+    ? { label: t("Temps effectif t = 1/(4f)", "Effective time t = 1/(4f)"), min: 0.2, max: 4, log: true, value: P.t, fmt: (v) => UI.fmt(v, 2) + " ms (f = " + UI.fmt(1000 / (4 * v), 0) + " Hz)", onInput: (v) => { P.t = v; cf.redraw(); } }
+    : { label: t("Temps de diffusion t", "Diffusion time t"), min: 1, max: 200, log: true, value: P.t, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.t = v; cf.redraw(); } });
+  const bM = UI.button("#ctl", t("Mesurer à ce temps", "Measure at this time"), mesurer, "btn primary");
+  const sA = UI.seg("#ctl", { label: t("Axe horizontal", "Horizontal axis"), value: P.axe,
+    options: COURT ? [["log", "t (log)"], ["rac", "√t"]] : [["log", "t (log)"], ["inv", "1/t"]],
+    onChange: (v) => { P.axe = v; cf.redraw(); } });
+  UI.button("#ctl", t("Nouveau pore", "New pore"), () => { P.graine++; nouveauPore(); });
+
+  // ------------------------------------------------------------------ tracé
+  const X = (tt) => (P.axe === "rac" ? Math.sqrt(tt) : P.axe === "inv" ? 1 / tt : tt);
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    if (P.axe === "log") pl.x = COURT ? { min: 0.15, max: 5, log: true, label: t("temps t (ms)", "time t (ms)") } : { min: 0.7, max: 300, log: true, label: t("temps t (ms)", "time t (ms)") };
+    else if (P.axe === "rac") pl.x = { min: 0, max: 2.2, label: "√t (√ms)" };
+    else { const m = Math.max(0.05, ...mesures.map((p) => 1 / p.t)) * 1.15; pl.x = { min: 0, max: Math.min(m, 1.1), label: "1/t (ms⁻¹)" }; }
+    pl.y = { min: 0, max: 3, ticks: [0, 0.5, 1, 1.5, 2, 2.5, 3], label: "D (µm²/ms)" };
+    pl.frame(ctx, w, h);
+    if (revele) {
+      const f = (x) => { const tt = P.axe === "rac" ? x * x : P.axe === "inv" ? 1 / x : x; return tt > 0 ? vrai(tt) : pore.D0; };
+      pl.func(f, { color: UI.css("--c-rouge"), width: 2, n: 300 });
+      if (COURT) pl.func((x) => { const tt = P.axe === "rac" ? x * x : x; return RES.dCourt(tt, pore.D0, pore.a); }, { color: UI.css("--t-sb"), width: 1.6, dash: [6, 4] });
+      else pl.func((x) => { const tt = P.axe === "inv" ? 1 / x : x; const v = RES.dLong(tt, pore.a); return v < 2.9 ? v : NaN; }, { color: UI.css("--c-violet"), width: 1.6, dash: [2, 3] });
+    }
+    // temps choisi
+    pl.vline(X(P.t), { color: UI.css("--accent"), width: 1.2, dash: [3, 3] });
+    ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 1.2;
+    for (const p of mesures) {
+      const x = pl.X(X(p.t)); ctx.beginPath(); ctx.moveTo(x, pl.Y(p.D - p.s)); ctx.lineTo(x, pl.Y(p.D + p.s)); ctx.stroke();
+      pl.dot(X(p.t), p.D, { color: UI.css("--ink"), r: 4 });
+    }
+  });
+  const pl = new UI.Plot(cf, { x: { min: 1, max: 200, log: true }, y: { min: 0, max: 3 }, pad: { l: 48, r: 12, t: 10, b: 36 } });
+
+  // ---------------------------------------------------------------- réponse
+  function verifA(v) {
+    const e = DEFI.ecart(v, pore.a), tol = COURT ? 12 : 8;
+    if (e <= tol) return { ok: true, msg: t(`Bravo : a = ${UI.fmt(pore.a, 1)} µm (écart de ${e} %).`, `Well done: a = ${UI.fmt(pore.a, 1)} µm (${e}% off).`) };
+    if (!mesures.length) return { ok: false, msg: t("Mesurez d'abord !", "Measure first!") };
+    if (COURT) return { ok: false, msg: t(`Écart de ${e} %. Passez l'axe en √t : les points doivent s'aligner. L'ordonnée à l'origine A donne D₀, la pente B donne S/V = −3√π B / (4 A^{3/2}), et ici S/V = 2/a.`,
+      `${e}% off. Switch the axis to √t: the points should line up. The intercept A gives D₀, the slope B gives S/V = −3√π B / (4 A^{3/2}), and here S/V = 2/a.`) };
+    const tmax = mesures[mesures.length - 1].t, tx = pore.a * pore.a / (2 * pore.D0);
+    if (tmax < 2.5 * tx) return { ok: false, msg: t(`Écart de ${e} %. Votre mesure la plus longue est à ${UI.fmt(tmax, 0)} ms : est-on vraiment aux temps longs ? Tant que les molécules n'ont pas exploré tout le pore, D(t) dépend encore de D₀ et √(12 t D) sous-estime a. Essayez l'axe 1/t : aux temps longs, les points s'alignent sur une droite passant par l'origine.`,
+      `${e}% off. Your longest measurement is at ${UI.fmt(tmax, 0)} ms: is this really the long-time regime? As long as molecules have not explored the whole pore, D(t) still depends on D₀ and √(12 t D) underestimates a. Try the 1/t axis: at long times, the points line up on a straight line through the origin.`) };
+    return { ok: false, msg: t(`Écart de ${e} %. Vos temps sont assez longs : recalculez a = √(12 t D) avec la mesure la plus longue.`, `${e}% off. Your times are long enough: recompute a = √(12 t D) with the longest measurement.`) };
+  }
+  const repA = DEFI.reponse("#rep", { label: t("Votre estimation : a =", "Your estimate: a ="), unit: "µm", verifier: verifA });
+  const repD = COURT ? DEFI.reponse("#rep", { label: t("et D₀ =", "and D₀ ="), unit: "µm²/ms", verifier: (v) => {
+    const e = DEFI.ecart(v, pore.D0);
+    return e <= 6 ? { ok: true, msg: t(`Oui : D₀ = ${UI.fmt(pore.D0, 2)} µm²/ms. C'est l'ordonnée à l'origine de la droite en √t.`, `Yes: D₀ = ${UI.fmt(pore.D0, 2)} µm²/ms. It is the intercept of the line in √t.`) }
+                  : { ok: false, msg: t(`Écart de ${e} %. Prolongez la droite des points en √t jusqu'à √t = 0.`, `${e}% off. Extend the line of points in √t down to √t = 0.`) };
+  } }) : null;
+  const sol = DEFI.solution("#sol", () => {
+    const tx = pore.a * pore.a / (2 * pore.D0);
+    return COURT
+      ? t(`Le pore mesure a = <b>${UI.fmt(pore.a, 1)} µm</b> et D₀ = <b>${UI.fmt(pore.D0, 2)} µm²/ms</b>. Avec l'axe en √t, les points s'alignent sur la droite D = D₀ − (8/(3√π a)) D₀^{3/2} √t (tirets orange). Une régression donne l'ordonnée D₀ et la pente B ; S/V = −3√π B/(4 D₀^{3/2}) = 2/a = ${UI.fmt(2 / pore.a, 3)} µm⁻¹. Il faut des temps où la longueur de diffusion reste petite devant a : c'est le cas jusqu'à 4 ms ici.`,
+          `The pore has a = <b>${UI.fmt(pore.a, 1)} µm</b> and D₀ = <b>${UI.fmt(pore.D0, 2)} µm²/ms</b>. With the √t axis, the points line up on D = D₀ − (8/(3√π a)) D₀^{3/2} √t (orange dashes). A regression gives the intercept D₀ and the slope B; S/V = −3√π B/(4 D₀^{3/2}) = 2/a = ${UI.fmt(2 / pore.a, 3)} µm⁻¹. The times must keep the diffusion length small compared with a, which holds up to 4 ms here.`)
+      : t(`Le pore mesure a = <b>${UI.fmt(pore.a, 1)} µm</b> (D₀ = ${UI.fmt(pore.D0, 2)} µm²/ms). Le temps de traversée a²/2D₀ vaut ${UI.fmt(tx, 0)} ms : au-delà de ce temps, D(t) = a²/12t (pointillés violets) et a = √(12 t D) sans connaître D₀. La meilleure stratégie : mesurer aux temps les plus longs, où l'erreur relative sur a est la moitié de celle sur D. En axe 1/t, ces points sont sur une droite passant par l'origine, de pente a²/12.`,
+          `The pore has a = <b>${UI.fmt(pore.a, 1)} µm</b> (D₀ = ${UI.fmt(pore.D0, 2)} µm²/ms). The crossing time a²/2D₀ is ${UI.fmt(tx, 0)} ms: beyond 3 to 4 times this value, D(t) = a²/12t (purple dots) and a = √(12 t D) without knowing D₀. The best strategy: measure at the longest times, where the relative error on a is half that on D. On the 1/t axis, these points lie on a straight line through the origin, with slope a²/12.`);
+  }, () => { revele = true; cf.redraw(); legende(); });
+
+  function legende() {
+    const sw = (v) => `<span class="sw" style="background:${UI.css(v)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("--ink")}${t("vos mesures (± un écart-type)", "your measurements (± one standard deviation)")}</span><span>${sw("--accent")}${t("temps choisi", "chosen time")}</span>` +
+      (revele ? `<span>${sw("--c-rouge")}${t("D(t) vrai", "true D(t)")}</span>` + (COURT ? `<span>${sw("--t-sb")}${t("limite des temps courts", "short-time limit")}</span>` : `<span>${sw("--c-violet")}a²/12t</span>`) : "");
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    UI.$("#titre").innerHTML = COURT ? t("Un pore inconnu, sondé par des gradients oscillants", "An unknown pore, probed with oscillating gradients")
+                                     : t("Un pore inconnu entre deux parois", "An unknown pore between two walls");
+    const n = mesures.length;
+    const etapes = [t("① Choisir un temps", "① Choose a time"), t("② Mesurer", "② Measure"), t("③ Calculer", "③ Compute"), t("④ Vérifier", "④ Check")];
+    const cur = n === 0 ? 0 : n < BUDGET ? 1 : 2;
+    UI.$("#etapes").innerHTML = etapes.map((e, i) => `<span class="${i === cur ? "on" : ""}">${e}</span>`).join("");
+    UI.$("#tab").innerHTML = n ? `<table class="mes"><tr><th>t (ms)</th>${COURT ? "<th>√t</th>" : ""}<th>D (µm²/ms)</th></tr>` +
+      mesures.map((p) => `<tr><td>${UI.fmt(p.t, p.t < 10 ? 2 : 0)}</td>${COURT ? `<td>${UI.fmt(Math.sqrt(p.t), 3)}</td>` : ""}<td>${UI.fmt(p.D, 3)}</td></tr>`).join("") + "</table>"
+      : `<div class="note">${t("Aucune mesure pour l'instant.", "No measurement yet.")}</div>`;
+    UI.$("#budget").innerHTML = t(`Mesures restantes : <b>${BUDGET - n}</b> sur ${BUDGET}. Bruit : ${COURT ? "± 0,02 µm²/ms" : "3 % de la valeur"}.`,
+                                  `Measurements left: <b>${BUDGET - n}</b> of ${BUDGET}. Noise: ${COURT ? "± 0.02 µm²/ms" : "3% of the value"}.`);
+    bM.disabled = n >= BUDGET; bM.style.opacity = n >= BUDGET ? 0.5 : 1;
+    cf.redraw(); legende();
+  }
+  nouveauPore();
+  window.__etat = (o) => { const t0 = o.t || P.t; (o.mesures || []).forEach((tt) => { P.t = tt; mesurer(); }); P.t = t0; sT.set(t0, true); if (o.axe) sA.set(o.axe); maj(); };
+  // mode « ouvert » (mesure de la hauteur) : toutes les mesures faites, pour que le tableau soit plein
+  if (UI.param("ouvert")) window.__etat({ mesures: COURT ? [0.2, 0.5, 1, 2, 4] : [5, 20, 60, 150] });
+})();
+</script>
+</body>
+</html>

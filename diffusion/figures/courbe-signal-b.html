@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="When the signal is no longer a single exponential">Quand le signal n'est plus une seule exponentielle</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 320px; } </style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Situations:">Situations :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Signal versus b in one voxel (logarithmic scale)">Signal en fonction de b dans un voxel (échelle logarithmique)</h4>
+  <div class="plot" id="pf"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Deux populations sans échange : S/S0 = f e^{-b D1} + (1-f) e^{-b D2}
+  const P = { f: 0.6, D1: 1.2, D2: 0.2, bsel: 2500, bmax: 4000, mode: "tissu" };
+  const S = (b) => P.f * DIFF.att(b, P.D1) + (1 - P.f) * DIFF.att(b, P.D2);
+  const dapp = () => P.f * P.D1 + (1 - P.f) * P.D2;                         // pente à l'origine
+  const kurt = () => { const m = dapp(), m2 = P.f * P.D1 * P.D1 + (1 - P.f) * P.D2 * P.D2; return 3 * (m2 - m * m) / (m * m); };   // K = 3 Var(D)/⟨D⟩²
+  const Sk = (b) => { const x = b * dapp() * 1e-3; return Math.exp(-x + x * x * kurt() / 6); };      // (eq-kurtosis)
+  const bvalide = () => (kurt() > 1e-6 ? 3000 / (dapp() * kurt()) : Infinity);                    // au-delà, le modèle remonte
+  const adc = (b0, b1) => 1000 * Math.log(S(b0) / S(b1)) / (b1 - b0);
+
+  const lab = () => P.mode === "ivim"
+    ? { f: t("Fraction de sang f", "Blood fraction f"), d1: t("Pseudo-diffusion du sang D*", "Blood pseudo-diffusion D*"), d2: t("D du tissu", "Tissue D") }
+    : { f: t("Fraction d'eau peu gênée", "Fraction of unhindered water"), d1: t("D de l'eau peu gênée", "D of unhindered water"), d2: t("D de l'eau confinée", "D of confined water") };
+  const sF = UI.slider("#ctl", { label: lab().f, min: 0, max: 1, step: 0.01, value: P.f, fmt: (v) => UI.fmt(100 * v, 0) + (UI.lang === "en" ? "%" : " %"), onInput: (v) => { P.f = v; etape = 0; redraw(); } });
+  const s1 = UI.slider("#ctl", { label: lab().d1, min: 0.1, max: 30, log: true, value: P.D1, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, v < 10 ? 2 : 1), onInput: (v) => { P.D1 = v; etape = 0; redraw(); } });
+  const s2 = UI.slider("#ctl", { label: lab().d2, min: 0.05, max: 3, log: true, value: P.D2, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D2 = v; etape = 0; redraw(); } });
+  const sb = UI.slider("#ctl", { label: t("b du calcul de l'ADC à deux points", "b used for the two-point ADC"), min: 100, max: 4000, step: 50, value: P.bsel, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.bsel = v; redraw(); } });
+  const sx = UI.seg("#ctl", { label: t("Axe des b", "b axis"), value: P.bmax, options: [[1000, "0 – 1000"], [4000, "0 – 4000"]], onChange: (v) => { P.bmax = v; redraw(); } });
+
+  let etape = 1;
+  const PRESETS = [
+    [t("① Eau libre", "① Free water"), { mode: "tissu", f: 1, D1: 3, D2: 0.2, bsel: 1000, bmax: 4000 }],
+    [t("② Tissu : eau peu gênée + eau confinée", "② Tissue: unhindered + confined water"), { mode: "tissu", f: 0.6, D1: 1.2, D2: 0.2, bsel: 2500, bmax: 4000 }],
+    [t("③ Sang des capillaires (IVIM)", "③ Capillary blood (IVIM)"), { mode: "ivim", f: 0.08, D1: 10, D2: 0.8, bsel: 1000, bmax: 1000 }],
+  ];
+  const btns = PRESETS.map(([l, o], i) => UI.button("#pre", l, () => {
+    Object.assign(P, o); relabel(); sF.set(P.f, true); s1.set(P.D1, true); s2.set(P.D2, true); sb.set(P.bsel, true); sx.set(P.bmax, true); etape = i + 1; redraw();
+  }, "btn"));
+  function relabel() {
+    const L = lab();
+    [[sF, L.f], [s1, L.d1], [s2, L.d2]].forEach(([s, txt]) => { s.el.querySelector("label span").innerHTML = txt; });
+  }
+
+  const c = UI.canvas("#pf", (ctx, w, h) => {
+    pl.x = { min: 0, max: P.bmax, label: "b (s/mm²)" };
+    // en IVIM la chute ne fait que quelques pour cent : on resserre l'axe vertical pour la voir
+    pl.y = P.mode === "ivim" ? { min: 0.35, max: 1.05, log: true, ticks: [0.4, 0.6, 0.8, 1], fmt: (v) => UI.fmt(v, 1), label: "S / S₀" } : { min: 0.01, max: 1.2, log: true, ticks: [0.01, 0.1, 1], label: "S / S₀" };
+    pl.frame(ctx, w, h);
+    const vk = P.mode === "ivim" ? Infinity : bvalide();
+    if (vk < P.bmax) {
+      const x0 = pl.X(vk);
+      ctx.fillStyle = UI.css("--muted"); ctx.globalAlpha = 0.1; ctx.fillRect(x0, pl.T, pl.R - x0, pl.B - pl.T); ctx.globalAlpha = 1;
+      UI.text(ctx, t("modèle du kurtosis hors de validité", "kurtosis model out of range"), (x0 + pl.R) / 2, pl.B - 10, { align: "center", color: UI.css("--muted"), size: 10.5 });
+    }
+    pl.func((b) => DIFF.att(b, dapp()), { color: UI.css("--muted"), width: 1.5, dash: [5, 4] });
+    if (P.mode !== "ivim" && kurt() > 0.01) pl.func((b) => (b <= vk ? Sk(b) : NaN), { color: UI.css("--accent"), width: 1.8, dash: [2, 3], n: 400 });
+    // droite de l'ADC à deux points
+    const a = adc(0, P.bsel);
+    pl.func((b) => DIFF.att(b, a), { color: UI.css("--t-sb"), width: 1.4 });
+    if (P.mode === "ivim") { const a2 = adc(200, P.bsel), s200 = S(200); pl.func((b) => s200 * DIFF.att(b - 200, a2), { color: UI.css("--t-sg"), width: 1.4 }); pl.dot(200, s200, { color: UI.css("--t-sg"), r: 4 }); }
+    pl.func(S, { color: UI.css("--c-rouge"), width: 2.6, n: 500 });
+    pl.dot(P.bsel, S(P.bsel), { color: UI.css("--t-sb"), r: 5 });
+  });
+  const pl = new UI.Plot(c, { x: { min: 0, max: 4000 }, y: { min: 0.01, max: 1.2, log: true, ticks: [0.01, 0.1, 1], label: "S / S₀" }, pad: { l: 50, r: 14, t: 10, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${UI.css(k)}"></span>`;
+    let s = `<span>${sw("--c-rouge")}${t("signal du voxel", "voxel signal")}</span><span>${sw("--muted")}${t("exponentielle de même pente à l'origine", "exponential with the same initial slope")}</span>`;
+    if (P.mode !== "ivim") s += `<span>${sw("--accent")}${t("approximation du kurtosis", "kurtosis approximation")}</span>`;
+    s += `<span>${sw("--t-sb")}${t("ADC à deux points (0 et b)", "two-point ADC (0 and b)")}</span>`;
+    if (P.mode === "ivim") s += `<span>${sw("--t-sg")}${t("ADC calculé à partir de b = 200", "ADC computed from b = 200")}</span>`;
+    UI.$("#leg").innerHTML = s;
+  }
+  UI.onTheme(legende);
+
+  function redraw() {
+    c.redraw(); legende();
+    const K = kurt(), a = adc(0, P.bsel);
+    let ro = t(`Pente à l'origine (ADC aux faibles b) = <b>${UI.fmt(dapp(), 2)}</b> · ADC à deux points entre 0 et ${UI.fmt(P.bsel, 0)} = <b>${UI.fmt(a, 2)}</b>`,
+               `Initial slope (low-b ADC) = <b>${UI.fmt(dapp(), 2)}</b> · two-point ADC between 0 and ${UI.fmt(P.bsel, 0)} = <b>${UI.fmt(a, 2)}</b>`);
+    if (P.mode === "ivim") ro += t(` · ADC entre 200 et ${UI.fmt(P.bsel, 0)} = <b>${UI.fmt(adc(200, P.bsel), 2)}</b> (D du tissu : ${UI.fmt(P.D2, 2)})`, ` · ADC between 200 and ${UI.fmt(P.bsel, 0)} = <b>${UI.fmt(adc(200, P.bsel), 2)}</b> (tissue D: ${UI.fmt(P.D2, 2)})`);
+    else ro += ` · K = <b>${UI.fmt(K, 2)}</b>`;
+    UI.$("#ro").innerHTML = ro + " ×10⁻³ mm²/s";
+    let step, txt;
+    if (P.mode === "ivim") {
+      step = "IVIM";
+      txt = t(`Le sang circule si vite dans les capillaires qu'il disparaît dès les premières centaines de s/mm² : la courbe plonge, puis repart avec la pente du tissu. Un ADC calculé depuis b = 0 inclut cette chute et vaut ${UI.fmt(a, 2)}. En partant de b = 200, on retombe presque sur le D du tissu.`,
+              `Blood moves so fast in the capillaries that it vanishes within the first few hundred s/mm²: the curve dives, then carries on with the tissue slope. An ADC computed from b = 0 includes that drop and gives ${UI.fmt(a, 2)}. Starting from b = 200, we get almost the tissue D back.`);
+    } else if (K < 0.02) {
+      step = t("Une seule population", "A single population");
+      txt = t("Toutes les molécules diffusent de la même façon : le logarithme du signal est une droite, et l'ADC ne dépend pas du b choisi. C'est le cas d'un liquide.",
+              "All molecules diffuse the same way: the logarithm of the signal is a straight line, and the ADC does not depend on the chosen b. This is the case of a liquid.");
+    } else {
+      step = t("La courbe se creuse", "The curve bends");
+      txt = t(`Aux faibles b, les deux populations perdent du signal et la pente vaut la moyenne de leurs D. Aux forts b, l'eau rapide est déjà éteinte et il ne reste que l'eau confinée, qui décroît lentement. Plus on choisit un b élevé, plus l'ADC à deux points baisse : ici ${UI.fmt(a, 2)} au lieu de ${UI.fmt(dapp(), 2)}. Le kurtosis K = ${UI.fmt(K, 2)} résume cette courbure, tant qu'on ne va pas trop loin en b.`,
+              `At low b, both populations lose signal and the slope is the average of their D values. At high b, the fast water is already gone and only the confined water is left, decaying slowly. The higher the chosen b, the lower the two-point ADC: here ${UI.fmt(a, 2)} instead of ${UI.fmt(dapp(), 2)}. The kurtosis K = ${UI.fmt(K, 2)} sums up this bending, as long as b does not go too far.`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+    btns.forEach((b, i) => b.classList.toggle("on", etape === i + 1));
+  }
+  btns[1].click();
+  window.__etat = (o) => { Object.assign(P, o); relabel(); sF.set(P.f, true); s1.set(P.D1, true); s2.set(P.D2, true); sb.set(P.bsel, true); sx.set(P.bmax, true); etape = 0; redraw(); };
+  window.__preset = (i) => btns[i].click();
+})();
+</script>
+</body>
+</html>

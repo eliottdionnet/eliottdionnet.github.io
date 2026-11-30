@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="What the sequence actually measures">Ce que la séquence mesure vraiment</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pa { height: 280px; } #pb { height: 280px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="ADC versus the lobe separation Δ">ADC selon l'écart Δ entre les lobes</h4>
+    <div class="plot" id="pa"></div>
+  </div>
+  <div class="card">
+    <h4 id="hb"></h4>
+    <div class="plot" id="pb"></div>
+  </div>
+</div>
+<div class="legend" id="leg" style="margin-top:6px"></div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ADC = −ln E / b calculé avec l'approximation de la phase gaussienne (lib/restreinte.js, RES.adc)
+  const P = { geom: "plans", taille: 10, d: 20, Dl: 30, D: 2.0 };
+  const COUL = { libre: "--t-lcr", etroit: "--c-rouge", fini: "--c-violet" };
+  const c = (k) => UI.css(COUL[k]);
+  const fini = (Dl, taille) => (Dl < P.d ? NaN : RES.adc(P.geom, P.d, Dl, P.D, taille) / P.D);
+  const etroit = (Dl, taille) => RES.adc(P.geom, 0.01, Dl, P.D, taille) / P.D;
+
+  const sG = UI.seg("#ctl", { label: t("Géométrie", "Geometry"), value: P.geom,
+    options: [["plans", t("Deux parois", "Two walls")], ["cyl", t("Cylindre (axone), en travers", "Cylinder (axon), across")]],
+    onChange: (v) => { P.geom = v; maj(); } });
+  const sT = UI.slider("#ctl", { label: t("Écart a entre les parois", "Wall spacing a"), min: 0.5, max: 30, log: true, round: (v) => Math.round(v * 10) / 10, value: P.taille, unit: "µm", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.taille = v; maj(); } });
+  // nom de la taille selon la géométrie : écart a entre deux parois, ou diamètre du cylindre
+  const nomTaille = () => (P.geom === "cyl" ? t("Diamètre de l'axone", "Axon diameter") : t("Écart a entre les parois", "Wall spacing a"));
+  // ADC/D₀ avec deux chiffres significatifs, pour que les très petites valeurs ne s'affichent pas « 0,000 »
+  const sig = (v) => { if (!(v > 0)) return UI.fmt(0, 2); if (v < 1e-5) return "< " + UI.fmt(0.00001, 5); return UI.fmt(v, Math.max(2, 1 - Math.floor(Math.log10(v)))); };
+  const sd = UI.slider("#ctl", { label: t("Durée d'un lobe δ", "Lobe duration δ"), min: 1, max: 40, step: 1, value: P.d, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.d = v; if (P.Dl < P.d) { P.Dl = P.d; sDl.set(P.Dl, true); } maj(); } });
+  const sDl = UI.slider("#ctl", { label: t("Écart entre les lobes Δ", "Lobe separation Δ"), min: 1, max: 150, step: 1, value: P.Dl, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.Dl = Math.max(v, P.d); if (P.Dl !== v) sDl.set(P.Dl, true); maj(); } });
+  const sD = UI.slider("#ctl", { label: "D₀", min: 0.5, max: 3, step: 0.1, value: P.D, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.D = v; maj(); } });
+
+  const ca = UI.canvas("#pa", (ctx, w, h) => {
+    pa.frame(ctx, w, h);
+    pa.func(() => 1, { color: c("libre"), width: 2 });
+    pa.func((x) => etroit(x, P.taille), { color: c("etroit"), width: 2, n: 300 });
+    pa.func((x) => fini(x, P.taille), { color: c("fini"), width: 2.6, n: 300 });
+    pa.vline(P.Dl, { color: UI.css("--ink"), width: 1.2 });
+    pa.dot(P.Dl, fini(P.Dl, P.taille), { color: c("fini"), r: 5 });
+    pa.dot(P.Dl, etroit(P.Dl, P.taille), { color: c("etroit"), r: 4 });
+  });
+  const pa = new UI.Plot(ca, { x: { min: 1, max: 150, log: true, label: "Δ (ms)" }, y: { min: 0, max: 1.08, ticks: [0, 0.25, 0.5, 0.75, 1], label: "ADC / D₀" }, pad: { l: 50, r: 12, t: 10, b: 36 } });
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    pb.x.label = P.geom === "cyl" ? t("diamètre (µm)", "diameter (µm)") : t("écart a (µm)", "spacing a (µm)");
+    pb.frame(ctx, w, h);
+    pb.func(() => 1, { color: c("libre"), width: 2 });
+    pb.func((x) => etroit(P.Dl, x), { color: c("etroit"), width: 2, n: 300 });
+    pb.func((x) => fini(P.Dl, x), { color: c("fini"), width: 2.6, n: 300 });
+    pb.vline(P.taille, { color: UI.css("--ink"), width: 1.2 });
+    pb.dot(P.taille, fini(P.Dl, P.taille), { color: c("fini"), r: 5 });
+  });
+  const pb = new UI.Plot(cb, { x: { min: 0.5, max: 30, log: true, label: t("taille (µm)", "size (µm)") }, y: { min: 0, max: 1.08, ticks: [0, 0.25, 0.5, 0.75, 1], label: "ADC / D₀" }, pad: { l: 50, r: 12, t: 10, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${c(k)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("libre")}${t("eau libre : ADC = D₀", "free water: ADC = D₀")}</span>` +
+      `<span>${sw("etroit")}${t("impulsions brèves (δ → 0) : ADC = D(Δ)", "brief pulses (δ → 0): ADC = D(Δ)")}</span>` +
+      `<span>${sw("fini")}${t("lobes de durée δ réglée (approximation de la phase gaussienne)", "lobes of the chosen duration δ (Gaussian phase approximation)")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    UI.$("#hb").innerHTML = P.geom === "cyl" ? t("ADC selon le diamètre de l'axone", "ADC versus axon diameter") : t("ADC selon l'écart a entre les parois", "ADC versus wall spacing a");
+    sT.el.querySelector("label span").textContent = nomTaille();
+    ca.redraw(); cb.redraw(); legende();
+    const f = fini(P.Dl, P.taille), e = etroit(P.Dl, P.taille), b = RES.bPGSE(40, P.d, P.Dl);
+    const rap = e / f, rapTxt = rap < 100 ? UI.fmt(rap, rap < 10 ? 1 : 0) : t("plus de 100", "more than 100");
+    UI.$("#ro").innerHTML = t(
+      `ADC / D₀ vaut <b>${sig(f)}</b> avec des lobes de ${UI.fmt(P.d, 0)} ms et <b>${sig(e)}</b> avec des impulsions brèves, contre 1 pour l'eau libre. Les lobes de ${UI.fmt(P.d, 0)} ms divisent l'ADC par ${rapTxt}. Avec G = 40 mT/m, ces réglages donneraient b = ${UI.fmt(b, 0)} s/mm².`,
+      `ADC / D₀ is <b>${sig(f)}</b> with ${UI.fmt(P.d, 0)} ms lobes and <b>${sig(e)}</b> with brief pulses, against 1 for free water. The ${UI.fmt(P.d, 0)} ms lobes divide the ADC by ${rapTxt}. With G = 40 mT/m, these settings would give b = ${UI.fmt(b, 0)} s/mm².`);
+    let step, txt;
+    // le récit dépend de l'écart réel entre les deux courbes, pas d'un seuil fixe sur δ
+    if (rap < 1.05) {
+      step = t("Lobes brefs", "Brief lobes");
+      txt = t("Avec des lobes courts devant le temps de traversée, la courbe violette se confond avec la rouge. L'ADC mesuré est alors exactement le D(Δ) de la partie 2, lu au temps Δ.", "With lobes short compared with the crossing time, the purple curve coincides with the red one. The measured ADC is then exactly the D(Δ) of part 2, read at time Δ.");
+    } else {
+      step = t("Lobes longs : le pore paraît plus petit", "Long lobes: the pore looks smaller");
+      txt = t("Pendant un lobe long, chaque molécule a le temps de faire plusieurs allers-retours dans le pore. La phase qu'elle accumule dépend donc de sa position moyenne, qui varie bien moins que sa position à un instant donné. L'ADC mesuré (violet) tombe sous D(Δ) (rouge), si bien qu'avec des lobes cliniques un pore paraît plus restreint qu'il ne l'est. Un ADC se lit donc toujours avec les δ et Δ qui ont servi à le mesurer.",
+              "During a long lobe, each molecule has time to make several round trips across the pore. The phase it picks up therefore depends on its mean position, which varies much less than its position at a given instant. The measured ADC (purple) falls below D(Δ) (red), so that with clinical lobes a pore looks more restricted than it is. An ADC must therefore always be read together with the δ and Δ used to measure it.");
+    }
+    if (P.geom === "cyl" && P.taille <= 3) txt += t(" Pour un axone de cette taille, l'ADC en travers est pratiquement nul avec des réglages cliniques, et la mesure ne voit qu'un « bâton ».", " For an axon this size, the ADC across is practically zero with clinical settings, and the measurement only sees a \"stick\".");
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sG.set(P.geom, true); sT.set(P.taille, true); sd.set(P.d, true); sDl.set(P.Dl, true); sD.set(P.D, true); maj(); };
+})();
+</script>
+</body>
+</html>

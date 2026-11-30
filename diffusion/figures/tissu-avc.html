@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Water among the cells">L'eau entre les cellules</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pt { height: 300px; }
+  #pb { height: 112px; }
+  @media (max-width: 759px) { #pt { height: 230px; } }
+  @media (max-width: 459px) { #pt { height: 960px; } }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <div class="plot" id="pt"></div>
+  <div class="note" id="leg"></div>
+</div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="Diffusion coefficient measured over 40 ms in each panel (×10⁻³ mm²/s)">Coefficient de diffusion mesuré sur 40 ms dans chaque panneau (×10⁻³ mm²/s)</h4>
+  <div class="plot" id="pb"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t, T = RES.TISSU, S = T.S, NX = T.NX, NY = T.NY, ROWH = T.ROWH, W = T.W, H = T.H, DT = T.DT, T_MES = 40;
+  const mod = (a, n) => ((a % n) + n) % n;
+  // Trois panneaux : eau libre (aucune cellule), tissu sain, et au choix AVC ou œdème.
+  // Seul le rayon des cellules change (lib/restreinte.js, RES.TISSU).
+  const TISSUS = {
+    libre:  { nom: t("Eau libre (pas de cellule)", "Free water (no cells)"), court: t("Eau libre", "Free water"), r: 0, coul: "--t-lcr" },
+    sain:   { nom: t("Tissu sain", "Healthy tissue"), court: t("Tissu sain", "Healthy tissue"), r: T.rayons.sain, coul: "--t-sg" },
+    avc:    { nom: t("AVC aigu : cellules gonflées", "Acute stroke: swollen cells"), court: t("AVC aigu", "Acute stroke"), r: T.rayons.avc, coul: "--t-les" },
+    oedeme: { nom: t("Œdème : liquide entre les cellules", "Edema: fluid between cells"), court: t("Œdème vasogénique", "Vasogenic edema"), r: T.rayons.oedeme, coul: "--t-gr" },
+  };
+  // D apparent sur 40 ms, calculé une fois sur 10 000 molécules avec le même modèle (lib/restreinte.js,
+  // RES.dTissu : D = 3,0 µm²/ms entre les cellules, 2,0 dedans). Ce sont les mêmes valeurs que la figure
+  // « Les trois régimes de D(t) » en mode tissu, à 40 ms, pour que les deux figures et le texte concordent.
+  // Sans cellule, le résultat est connu exactement : D = D₀.
+  const D40 = { sain: 1.0042, avc: 0.7175, oedeme: 1.3539 };
+  for (const k in TISSUS) TISSUS[k].D = k === "libre" ? T.D_EXT : D40[k];
+
+  // ------------------------------------------------------------------ molécules affichées
+  const NV = 240, TRACE = 500;
+  let droite = "avc", temps = 0, traces = true;
+  let panneaux = [];
+  function creer(cle, graine) {
+    const R = TISSUS[cle].r * S, rnd = DIFF.rng(graine), ws = [];
+    for (let n = 0; n < NV; n++) { const w = { x: rnd() * W, y: rnd() * H, c: 0 }; w.c = RES.cellule(w.x, w.y, R); ws.push(w); }
+    // trois molécules suivies, lâchées entre les cellules aux mêmes endroits dans chaque panneau
+    const suivies = [[S * 0.5, ROWH * 0.33], [S * 3.5, ROWH * 2.33], [S * 2.0, ROWH * 4.33]].map(([x, y]) => ({ x, y, c: RES.cellule(x, y, R), chemin: [[x, y]] }));
+    return { cle, R, rnd, ws, suivies };
+  }
+  function reinit() { temps = 0; panneaux = [creer("libre", 21), creer("sain", 21), creer(droite, 21)]; }
+  function avancer() {
+    for (const p of panneaux) {
+      p.ws.forEach((w) => RES.pas(w, p.R, p.rnd));
+      p.suivies.forEach((w) => { RES.pas(w, p.R, p.rnd); w.chemin.push([w.x, w.y]); if (w.chemin.length > TRACE) w.chemin.shift(); });
+    }
+    temps += DT;
+  }
+  const anim = new UI.Anim(() => { avancer(); cv.redraw(); });
+
+  // ------------------------------------------------------------------ contrôles
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { reinit(); cv.redraw(); }, "btn");
+  const sD = UI.seg("#ctl", { label: t("Troisième panneau", "Third panel"), value: droite,
+    options: [["avc", t("AVC aigu", "Acute stroke")], ["oedeme", t("Œdème vasogénique", "Vasogenic edema")]],
+    onChange: (v) => { droite = v; reinit(); redraw(); } });
+  UI.check("#ctl", { label: t("Traces de trois molécules", "Paths of three molecules"), value: true, onChange: (v) => { traces = v; cv.redraw(); } });
+
+  // ------------------------------------------------------------------ dessin d'un panneau
+  const COUL = ["--t-sb", "--t-sg", "--c-violet"];
+  function dessinerPanneau(ctx, p, x0, y0, pw, ph) {
+    const titre = 20, pied = 18, sc = Math.min(pw / W, (ph - titre - pied) / H);
+    const dw = W * sc, dh = H * sc, ox = x0 + (pw - dw) / 2, oy = y0 + titre;
+    const X = (x) => ox + mod(x, W) * sc, Y = (y) => oy + mod(y, H) * sc, tc = UI.css(TISSUS[p.cle].coul);
+    ctx.fillStyle = tc; ctx.fillRect(ox, y0 + 2, 10, 10);
+    UI.text(ctx, TISSUS[p.cle].nom, ox + 15, y0 + 7, { color: UI.css("--ink"), size: 12.5, weight: "600" });
+    ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, dw, dh); ctx.clip();
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(ox, oy, dw, dh);
+    if (p.R > 0) {
+      ctx.fillStyle = UI.css("--wash"); ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1.4;
+      for (let j = -1; j <= NY; j++) for (let i = -1; i <= NX; i++) {
+        const cx = ox + (i * S + (mod(j, 2) ? S / 2 : 0)) * sc, cy = oy + j * ROWH * sc;
+        ctx.beginPath(); ctx.arc(cx, cy, p.R * sc, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      }
+    }
+    ctx.fillStyle = UI.css("--accent"); ctx.globalAlpha = 0.8;
+    p.ws.forEach((w) => { ctx.beginPath(); ctx.arc(X(w.x), Y(w.y), 2, 0, 2 * Math.PI); ctx.fill(); });
+    ctx.globalAlpha = 1;
+    p.suivies.forEach((w, k) => {
+      const col = UI.css(COUL[k]);
+      if (traces && w.chemin.length > 1) {
+        ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath();
+        for (let i = 0; i < w.chemin.length; i++) {
+          const [a, b] = w.chemin[i], px = X(a), py = Y(b);
+          if (i === 0) { ctx.moveTo(px, py); continue; }
+          const [a0, b0] = w.chemin[i - 1];
+          if (Math.abs(X(a0) - px) > dw / 2 || Math.abs(Y(b0) - py) > dh / 2) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = col; ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(X(w.x), Y(w.y), 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    });
+    ctx.restore();
+    ctx.strokeStyle = tc; ctx.lineWidth = 2; ctx.strokeRect(ox + 1, oy + 1, dw - 2, dh - 2);
+    const ex = ox + 4, ey = oy + dh + 10;
+    ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + 10 * sc, ey); ctx.stroke();
+    UI.text(ctx, "10 µm", ex + 10 * sc + 5, ey, { color: UI.css("--ink2"), size: 11 });
+    UI.text(ctx, "D = " + UI.fmt(TISSUS[p.cle].D, 2), ox + dw - 2, ey, { align: "right", color: UI.css("--ink"), size: 12, weight: "600" });
+  }
+  const cv = UI.canvas("#pt", (ctx, w, h) => {
+    const g = 12;
+    if (w >= 460) { const pw = (w - 2 * g) / 3; panneaux.forEach((p, i) => dessinerPanneau(ctx, p, i * (pw + g), 0, pw, h - 14)); }
+    else { const ph = (h - 14 - 2 * g) / 3; panneaux.forEach((p, i) => dessinerPanneau(ctx, p, 0, i * (ph + g), w, ph)); }
+    UI.text(ctx, "t = " + UI.fmt(temps, 1) + " ms", w - 4, h - 5, { align: "right", color: UI.css("--muted"), size: 11 });
+  });
+
+  // ------------------------------------------------------------------ barres : une par panneau
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const lignes = ["libre", "sain", droite].map((k) => [TISSUS[k].court, TISSUS[k].D, UI.css(TISSUS[k].coul)]);
+    const g = Math.min(150, w * 0.32), dmax = 3.2, bh = 20, ecart = (h - 8) / lignes.length;
+    lignes.forEach(([nom, d, col], i) => {
+      const y = 4 + i * ecart + (ecart - bh) / 2, lw = (w - g - 50) * d / dmax;
+      UI.text(ctx, nom, g - 8, y + bh / 2, { align: "right", color: UI.css("--ink2"), size: 12 });
+      ctx.fillStyle = col; ctx.fillRect(g, y, lw, bh);
+      UI.text(ctx, UI.fmt(d, 2), g + lw + 6, y + bh / 2, { color: UI.css("--ink"), size: 12, weight: "600" });
+    });
+  });
+
+  function redraw() {
+    cv.redraw(); cb.redraw();
+    UI.$("#leg").innerHTML = t("Cercles clairs : les cellules. Points bleus : des molécules d'eau. Les trois points colorés sont suivis et laissent une trace ; ils partent des mêmes endroits dans les trois panneaux. Chaque panneau a la couleur de sa barre en dessous.",
+      "Light circles: the cells. Blue dots: water molecules. The three coloured dots are tracked and leave a trail; they start from the same places in all three panels. Each panel has the colour of its bar below.");
+    const pourcent = (a, b) => Math.round(100 * Math.abs(1 - a / b));
+    let step, txt;
+    if (droite === "avc") {
+      step = t("Libre, sain, AVC", "Free, healthy, stroke");
+      txt = t(`Sans cellule, l'eau diffuse librement (D = ${UI.fmt(TISSUS.libre.D, 2)}) et les traces s'étalent largement. Dans le tissu sain, les membranes divisent déjà D par ${UI.fmt(TISSUS.libre.D / TISSUS.sain.D, 1)}. Après l'AVC, les cellules ont gonflé en absorbant l'eau qui les entourait : les couloirs entre elles ne sont plus que des fentes, la plupart des molécules sont enfermées, et D baisse encore de ${pourcent(TISSUS.avc.D, TISSUS.sain.D)} % par rapport au tissu sain, alors que la quantité d'eau n'a pas changé.`,
+              `Without cells, water diffuses freely (D = ${UI.fmt(TISSUS.libre.D, 2)}) and the trails spread widely. In healthy tissue, membranes already divide D by ${UI.fmt(TISSUS.libre.D / TISSUS.sain.D, 1)}. After a stroke, the cells have swollen by taking up the water around them: the corridors between them are now mere slits, most molecules are trapped, and D drops by another ${pourcent(TISSUS.avc.D, TISSUS.sain.D)}% compared with healthy tissue, although the amount of water has not changed.`);
+    } else {
+      step = t("Libre, sain, œdème", "Free, healthy, edema");
+      txt = t(`Dans l'œdème vasogénique, du liquide venu des vaisseaux s'est accumulé entre les cellules. Les couloirs se sont élargis et une plus grande part de l'eau circule librement : D augmente de ${pourcent(TISSUS.oedeme.D, TISSUS.sain.D)} % par rapport au tissu sain, sans jamais atteindre la valeur de l'eau libre du premier panneau.`,
+              `In vasogenic edema, fluid from the vessels has collected between the cells. The corridors have widened and a larger share of the water moves freely: D rises by ${pourcent(TISSUS.oedeme.D, TISSUS.sain.D)}% compared with healthy tissue, without ever reaching the free-water value of the first panel.`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  reinit(); redraw();
+  // pour les captures : avance la simulation de `ms` millisecondes sans animer
+  window.__etat = (o, ms) => {
+    if (o && o.droite) { droite = o.droite; sD.set(droite, true); }
+    reinit();
+    const n = Math.round((ms == null ? 25 : ms) / DT);
+    for (let k = 0; k < n; k++) avancer();
+    redraw();
+  };
+})();
+</script>
+</body>
+</html>

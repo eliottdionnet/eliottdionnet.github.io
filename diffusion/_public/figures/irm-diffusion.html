@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Virtual diffusion MRI">IRM de diffusion virtuelle</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #img { height: 330px; }
+  @media (max-width: 620px) { #img { height: 240px; } }
+</style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Guided tour:">Parcours guidé :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <div class="plot" id="img"></div>
+  <div class="readout" id="ro"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="data/cerveau.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ?mode=intro (chapitre 1) : la valeur de b n'est pas encore expliquée. On remplace le curseur de b
+  // par un simple interrupteur « gradients éteints / allumés » (b = 0 ou 1000) et on cache TE.
+  // Sans paramètre (chapitre 4) : curseurs de b et de TE, et parcours guidé complet.
+  const INTRO = UI.param("mode") === "intro";
+  const B_ON = 1000;
+  const P = { b: B_ON, TE: 80, lesion: "avc" };
+  let etape = 2;
+
+  let sb = null, ste = null, sg = null;
+  if (INTRO) {
+    sg = UI.seg("#ctl", { label: t("Gradients de diffusion", "Diffusion gradients"), value: true,
+      options: [[false, t("Éteints", "Off")], [true, t("Allumés", "On")]],
+      onChange: (v) => { P.b = v ? B_ON : 0; etape = 0; redraw(); } });
+  } else {
+    sb = UI.slider("#ctl", { label: t("Valeur de b", "b-value"), min: 0, max: 3000, step: 50, value: P.b, unit: "s/mm²",
+      fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.b = v; etape = 0; redraw(); } });
+    ste = UI.slider("#ctl", { label: "TE", min: 50, max: 140, step: 2, value: P.TE, unit: "ms",
+      fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.TE = v; etape = 0; redraw(); } });
+  }
+  const sl = UI.seg("#ctl", { label: t("Nature de la lésion", "Type of lesion"), value: P.lesion,
+    options: [["avc", t("AVC aigu", "Acute stroke")], ["oedeme", t("Œdème vasogénique", "Vasogenic edema")], ["aucune", t("Aucune", "None")]],
+    onChange: (v) => { P.lesion = v; etape = 0; redraw(); } });
+
+  // en mode intro, l'interrupteur suffit : pas de parcours guidé
+  if (INTRO) UI.$("#pre").style.display = "none";
+  const PRESETS = INTRO ? [] : [
+    [t("① Sans gradient (b = 0)", "① No gradient (b = 0)"), { b: 0, TE: 80, lesion: "avc" }],
+    [t("② AVC aigu, b = 1000", "② Acute stroke, b = 1000"), { b: 1000, TE: 80, lesion: "avc" }],
+    [t("③ Œdème, b = 1000", "③ Edema, b = 1000"), { b: 1000, TE: 80, lesion: "oedeme" }],
+    [t("④ b trop fort", "④ b too high"), { b: 3000, TE: 110, lesion: "avc" }],
+  ];
+  function appliquer() {
+    if (sb) sb.set(P.b, true);
+    if (ste) ste.set(P.TE, true);
+    if (sg) sg.set(P.b > 0, true);
+    sl.set(P.lesion, true);
+  }
+  const btns = PRESETS.map(([lab, o], i) => UI.button("#pre", lab, () => { Object.assign(P, o); appliquer(); etape = i + 1; redraw(); }, "btn"));
+
+  // libellés qui changent selon que b est déjà expliqué ou non
+  const L = INTRO ? {
+    off: t("Sans gradient de diffusion", "Without diffusion gradient"),
+    on: t("Avec gradients de diffusion", "With diffusion gradients"),
+    carte: t("Carte de D", "Map of D"),
+    laCarte: t("la carte de D", "the map of D"),
+    aZero: t("sans gradient", "without gradient"),
+    aB: t("avec", "with"),
+    vide: t("Carte de D : allumez les gradients", "Map of D: switch the gradients on"),
+  } : {
+    off: "b = 0",
+    on: "b = " + UI.fmt(P.b, 0) + " s/mm²",
+    carte: t("Carte d'ADC", "ADC map"),
+    laCarte: t("la carte d'ADC", "the ADC map"),
+    aZero: "à b = 0",
+    aB: "",
+    vide: t("Carte d'ADC : il faut b > 0", "ADC map: needs b > 0"),
+  };
+
+  let I0, Ib, A, hi0;
+  function calc() {
+    I0 = DIFF.simuler({ b: 0, TE: P.TE, lesion: P.lesion, tirage: 0 });
+    Ib = DIFF.simuler({ b: P.b, TE: P.TE, lesion: P.lesion, tirage: 1 });
+    hi0 = DIFF.T.lcr.DP * Math.exp(-P.TE / DIFF.T.lcr.T2);
+    A = DIFF.carteADC(I0.mag, Ib.mag, Math.max(P.b, 1), 0.14 * hi0);
+  }
+  const cv = UI.canvas("#img", (ctx, w, h) => {
+    const g = 8, cw = (w - 2 * g) / 3, etroit = cw < 175;
+    // Gradients éteints (b = 0) : l'image du milieu est exactement celle de gauche
+    // (même acquisition, même bruit, même réglage de luminosité).
+    const eteint = P.b < 50;
+    const hiB = eteint ? hi0 * 0.8 : 1.15 * Math.max(Ib.S.sb, Ib.S.sg, Ib.S.les, 0.25 * Ib.S.lcr, 0.02);
+    // titres courts quand les images sont étroites, pour qu'ils ne se chevauchent pas
+    const court = (long, bref) => (etroit ? bref : long);
+    const labOff = INTRO ? court(L.off, t("Sans gradient", "No gradient")) : L.off;
+    const labOn = INTRO ? (eteint ? labOff : court(L.on, t("Avec gradients", "With gradients"))) : "b = " + UI.fmt(P.b, 0) + (etroit ? "" : " s/mm²");
+    DIFF.dessiner(ctx, I0.mag, { x: 0, y: 0, w: cw, h }, { lo: 0, hi: hi0 * 0.8, label: labOff, sub: t("pondérée T2", "T2-weighted") });
+    DIFF.dessiner(ctx, eteint ? I0.mag : Ib.mag, { x: cw + g, y: 0, w: cw, h }, { lo: 0, hi: hiB, label: labOn, sub: eteint ? t("pondérée T2", "T2-weighted") : court(t("pondérée en diffusion", "diffusion-weighted"), t("diffusion", "diffusion")) });
+    if (!eteint) DIFF.dessiner(ctx, A, { x: 2 * (cw + g), y: 0, w: cw, h }, { lo: 0, hi: 3.2, label: L.carte, sub: court("0 → 3,2 × 10⁻³ mm²/s".replace(",", t(",", ".")), "0 → 3,2".replace(",", t(",", "."))) });
+    else {
+      const lignes = etroit ? L.vide.split(/ ?: /) : [L.vide];
+      lignes.forEach((s, k) => UI.text(ctx, s, 2 * (cw + g) + cw / 2, h / 2 + (k - (lignes.length - 1) / 2) * 16, { align: "center", color: UI.css("--muted"), size: 12 }));
+    }
+  });
+
+  const f2 = (v) => UI.fmt(v, 2);
+  function redraw() {
+    calc(); cv.redraw();
+    btns.forEach((b, i) => b.classList.toggle("on", etape === i + 1));
+    const rap = P.b < 50 ? I0.S.les / I0.S.sb : Ib.S.les / Ib.S.sb, rap0 = I0.S.les / I0.S.sb;
+    const avec = INTRO ? (P.b > 0 ? L.aB + " " + t("gradients", "gradients") : L.aZero) : t("à b = ", "at b = ") + UI.fmt(P.b, 0);
+    UI.$("#ro").innerHTML = t(
+      `Signal lésion / substance blanche : <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · il reste ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)} % du signal de la SB et ${UI.fmt(100 * DIFF.att(P.b, 3), 1)} % de celui du LCR`,
+      `Lesion / white matter signal: <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)}% of the WM signal and ${UI.fmt(100 * DIFF.att(P.b, 3), 1)}% of the CSF signal remain`);
+    let step, txt;
+    if (P.b < 50) {
+      step = INTRO ? t("Gradients éteints", "Gradients off") : "b = 0";
+      txt = t("Sans gradient de diffusion, c'est une image pondérée T2 ordinaire. Le LCR est blanc. Un AVC de quelques heures y est presque invisible, car son T₂ a encore très peu changé.",
+              "Without diffusion gradients this is an ordinary T2-weighted image. CSF is white. A stroke that is a few hours old is almost invisible, because its T₂ has barely changed yet.");
+    } else if (P.lesion === "avc" && P.b >= 2400) {
+      step = t("b trop fort", "b too high");
+      txt = t("La lésion ressort encore mieux, mais tout le reste s'approche du bruit. Les forts b demandent des gradients longs, donc un TE long, et le signal a déjà perdu beaucoup par T₂. Dans la carte d'ADC le bruit de fond fait sous-estimer les grands D (regardez le LCR).",
+              "The lesion stands out even more, but everything else approaches the noise. High b-values need long gradients, hence a long TE, and the signal has already lost a lot through T₂. In the ADC map the noise floor makes large D values underestimated (look at the CSF).");
+    } else if (P.lesion === "avc") {
+      step = t("AVC aigu", "Acute stroke");
+      txt = t(`L'eau du LCR diffuse vite et son signal s'effondre. Dans l'AVC les cellules gonflent, l'eau y diffuse presque deux fois moins vite et la lésion garde son signal. Elle est blanche sur l'image de diffusion et noire sur ${L.laCarte}. C'est la signature d'une diffusion réduite.`,
+              `CSF water diffuses fast and its signal collapses. In the stroke the cells swell, water diffuses almost half as fast and the lesion keeps its signal. It is bright on the diffusion image and dark on ${L.laCarte}. This is the signature of reduced diffusion.`);
+    } else if (P.lesion === "oedeme") {
+      step = t("Effet T₂ résiduel", "T2 shine-through");
+      txt = t(`Cette lésion est blanche sur l'image de diffusion elle aussi, alors que l'eau y diffuse plus vite que dans le tissu sain. Son T₂ est long et elle était déjà très brillante sans gradient. ${INTRO ? "La carte de D" : "La carte d'ADC"} lève l'ambiguïté : la lésion y est claire. Il ne faut jamais lire une image de diffusion sans cette carte.`,
+              `This lesion is also bright on the diffusion image, although water diffuses faster in it than in healthy tissue. Its T₂ is long and it was already very bright without gradient. ${INTRO ? "The map of D" : "The ADC map"} removes the ambiguity: the lesion is bright there. Never read a diffusion image without that map.`);
+    } else {
+      step = t("Cerveau sain", "Healthy brain");
+      txt = t("Sans lésion, l'image de diffusion montre surtout que le LCR s'éteint. La substance blanche et la substance grise ont des D proches (0,70 et 0,85) et restent peu contrastées.",
+              "Without a lesion the diffusion image mostly shows the CSF vanishing. White and gray matter have similar D values (0.70 and 0.85) and show little contrast.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); appliquer(); etape = 0; redraw(); };
+  window.__preset = (i) => btns[i].click();
+})();
+</script>
+</body>
+</html>

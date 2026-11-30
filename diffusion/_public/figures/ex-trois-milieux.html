@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Free, restricted or hindered?">Libre, restreinte ou gênée ?</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> .scene { height: 170px; } #pd { height: 240px; } .card h4 { min-height: 2.4em; } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div class="defi-q" data-en="<b>① Predict.</b> For each geometry, what happens to D(t), measured along the horizontal direction, at long times? Choose, then run the simulation.">
+  <b>① Prédisez.</b> Pour chaque géométrie, que devient D(t), mesuré selon la direction horizontale, aux temps longs ? Choisissez, puis lancez la simulation.</div>
+<div class="grid3" id="trois"></div>
+<div class="controls" id="ctl" style="margin-top:8px"></div>
+<div class="card">
+  <h4 data-en="② Check: D(t)/D₀ measured on 400 molecules per geometry">② Vérifiez : D(t)/D₀ mesuré sur 400 molécules par géométrie</h4>
+  <div class="plot" id="pd"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="defi-fb" id="bilan"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Trois géométries, D₀ = 2 µm²/ms, pas de 0,02 ms ; un pas qui traverserait une paroi est refusé.
+  //  dans  : l'intérieur d'un axone de rayon 3 µm, vu en coupe (déplacement horizontal = en travers)
+  //  long  : le même axone vu le long de son axe (canal horizontal de 6 µm de large, infini)
+  //  entre : l'espace entre des cellules de rayon 4,2 µm disposées en nid d'abeilles (RES.cellule)
+  const D0 = 2, DT = 0.02, N = 400, TMAX = 60, R = 3, RC = 4.2;
+  const GEO = {
+    dans: { nom: t("Dans un axone, en travers", "Inside an axon, across"), ok: (x, y) => x * x + y * y < R * R, rep: "zero", coul: "--c-rouge" },
+    long: { nom: t("Dans un axone, le long de l'axe", "Inside an axon, along its axis"), ok: (x, y) => Math.abs(y) < R, rep: "libre", coul: "--t-lcr" },
+    entre: { nom: t("Entre des cellules serrées", "Between tightly packed cells"), ok: (x, y) => RES.cellule(x, y, RC) < 0, rep: "plateau", coul: "--t-sg" },
+  };
+  const CLES = ["dans", "long", "entre"];
+  const EXPL = {
+    dans: t("Les molécules ne peuvent pas sortir de l'axone : leur déplacement plafonne au diamètre, et D(t) = ⟨Δx²⟩/2t tend vers zéro. C'est la diffusion restreinte.", "Molecules cannot leave the axon: their displacement levels off at the diameter, and D(t) = ⟨Δx²⟩/2t tends to zero. This is restricted diffusion."),
+    long: t("Rien n'arrête les molécules le long de l'axe : leur déplacement horizontal est celui de l'eau libre, D(t) = D₀ à tout instant. La même eau est donc libre dans une direction et restreinte dans l'autre : c'est l'origine de l'anisotropie de la substance blanche.", "Nothing stops molecules along the axis: their horizontal displacement is that of free water, D(t) = D₀ at all times. The same water is thus free in one direction and restricted in the other: this is the origin of white matter anisotropy."),
+    entre: t("Les couloirs entre les cellules sont connectés : les molécules peuvent aller n'importe où, mais en faisant des détours. D(t) baisse puis se stabilise sur un plateau D∞ = D₀/λ², non nul. C'est la diffusion gênée.", "The corridors between cells are connected: molecules can go anywhere, but by making detours. D(t) drops then levels off at a non-zero plateau D∞ = D₀/λ². This is hindered diffusion."),
+  };
+  const pred = {}, sims = {};
+  let tCourant = 0, enCours = false, fini = false, anim = null;
+
+  function init() {
+    const r = DEFI.rng(11);
+    for (const k of CLES) {
+      const g = GEO[k], m = [];
+      while (m.length < N) {
+        let x, y;
+        if (k === "dans") { x = (2 * r() - 1) * R; y = (2 * r() - 1) * R; }
+        else if (k === "long") { x = (r() - 0.5) * 20; y = (2 * r() - 1) * R; }
+        else { x = r() * RES.TISSU.W; y = r() * RES.TISSU.H; }
+        if (g.ok(x, y)) m.push({ x, y, x0: x });
+      }
+      sims[k] = { m, ts: [], ds: [], r: DEFI.rng(100 + CLES.indexOf(k)) };
+    }
+    tCourant = 0; fini = false;
+  }
+  function avancer(nPas) {
+    const st = Math.sqrt(2 * D0 * DT);
+    for (let s = 0; s < nPas && tCourant < TMAX; s++) {
+      tCourant += DT;
+      for (const k of CLES) {
+        const S = sims[k], g = GEO[k];
+        let msd = 0;
+        for (const p of S.m) {
+          const nx = p.x + st * S.r.gauss(), ny = p.y + st * S.r.gauss();
+          if (g.ok(nx, ny)) { p.x = nx; p.y = ny; }
+          msd += (p.x - p.x0) ** 2;
+        }
+        const n = Math.round(tCourant / DT);
+        if (n % 5 === 0 || n < 20) { S.ts.push(tCourant); S.ds.push(msd / S.m.length / (2 * tCourant) / D0); }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- scènes
+  const scenes = CLES.map((k) => {
+    const card = UI.el("div", { class: "card" }, [UI.el("h4", { html: GEO[k].nom }), UI.el("div", { class: "plot scene" })]);
+    UI.$("#trois").appendChild(card);
+    const q = DEFI.choix(card, { options: [["libre", t("D reste égal à D₀", "D stays equal to D₀")], ["zero", t("D tend vers zéro", "D tends to zero")], ["plateau", t("D tend vers un plateau non nul", "D tends to a non-zero plateau")]],
+      onChoix: (v) => { pred[k] = v; boutons(); etapes(); } });
+    const c = UI.canvas(card.querySelector(".scene"), (ctx, w, h) => dessiner(k, ctx, w, h));
+    return { k, c, q };
+  });
+  function dessiner(k, ctx, w, h) {
+    const cx = w / 2, cy = h / 2, panel = UI.css("--panel"), mur = UI.css("--axis"), coul = UI.css(GEO[k].coul);
+    ctx.fillStyle = panel; ctx.fillRect(0, 0, w, h);
+    let sc, ox, oy;
+    if (k === "dans") {
+      sc = (h * 0.42) / R; ox = cx; oy = cy;
+      ctx.fillStyle = UI.css("--wash"); ctx.strokeStyle = mur; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(cx, cy, R * sc, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    } else if (k === "long") {
+      sc = (h * 0.42) / R; ox = cx; oy = cy;
+      ctx.fillStyle = UI.css("--wash"); ctx.fillRect(0, cy - R * sc, w, 2 * R * sc);
+      ctx.strokeStyle = mur; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(0, cy - R * sc); ctx.lineTo(w, cy - R * sc); ctx.moveTo(0, cy + R * sc); ctx.lineTo(w, cy + R * sc); ctx.stroke();
+    } else {
+      sc = Math.min(w / 30, h / 22); ox = cx - 15 * sc; oy = cy - 11 * sc;
+      ctx.fillStyle = UI.css("--wash"); ctx.strokeStyle = mur; ctx.lineWidth = 2;
+      const T = RES.TISSU;
+      for (let j = -1; j < 5; j++) for (let i = -1; i < 5; i++) {
+        const x = i * T.S + (((j % 2) + 2) % 2 ? T.S / 2 : 0), y = j * T.ROWH;
+        ctx.beginPath(); ctx.arc(ox + x * sc, oy + y * sc, RC * sc, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      }
+    }
+    const S = sims[k]; if (!S) return;
+    ctx.fillStyle = coul;
+    for (let i = 0; i < 90; i++) {
+      const p = S.m[i];
+      let x = p.x, y = p.y;
+      if (k === "long") { const xw = w / sc; x = (((p.x + xw / 2) % xw) + xw) % xw - xw / 2; }   // canal infini, vue repliée
+      const px = ox + x * sc, py = oy + y * sc;
+      if (px < -4 || px > w + 4 || py < -4 || py > h + 4) continue;
+      ctx.beginPath(); ctx.arc(px, py, 2.2, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+
+  // ------------------------------------------------------------ D(t)
+  const cd = UI.canvas("#pd", (ctx, w, h) => {
+    pl.x = { min: 0.02, max: TMAX, log: true, label: t("temps t (ms)", "time t (ms)") };
+    pl.y = { min: 0, max: 1.15, ticks: [0, 0.25, 0.5, 0.75, 1], label: "D(t) / D₀" };
+    pl.frame(ctx, w, h);
+    for (const k of CLES) { const S = sims[k]; if (S && S.ts.length) pl.line(S.ts, S.ds, { color: UI.css(GEO[k].coul), width: 2.4 }); }
+  });
+  const pl = new UI.Plot(cd, { x: { min: 0.2, max: 60, log: true }, y: { min: 0, max: 1.15 }, pad: { l: 44, r: 12, t: 10, b: 36 } });
+  function legende() { UI.$("#leg").innerHTML = CLES.map((k) => `<span><span class="sw" style="background:${UI.css(GEO[k].coul)}"></span>${GEO[k].nom}</span>`).join(""); }
+  UI.onTheme(legende); legende();
+
+  // ------------------------------------------------------------- contrôles
+  const bL = UI.button("#ctl", t("Lancer la simulation", "Run the simulation"), lancer, "btn primary");
+  UI.button("#ctl", t("Recommencer", "Start again"), () => { cancelAnimationFrame(anim); enCours = false; init(); scenes.forEach((s) => { s.q.reset(); s.c.redraw(); }); for (const k of CLES) delete pred[k]; UI.$("#bilan").className = "defi-fb"; UI.$("#bilan").innerHTML = ""; boutons(); etapes(); cd.redraw(); });
+  function boutons() { const pret = CLES.every((k) => pred[k]); bL.disabled = !pret || enCours; bL.style.opacity = bL.disabled ? 0.5 : 1; bL.title = pret ? "" : t("Faites d'abord vos trois prédictions", "Make your three predictions first"); }
+  function lancer() {
+    if (enCours) return;
+    init(); enCours = true; boutons(); etapes();
+    const pas = () => { avancer(12); scenes.forEach((s) => s.c.redraw()); cd.redraw(); if (tCourant < TMAX) anim = requestAnimationFrame(pas); else { enCours = false; fini = true; bilan(); boutons(); etapes(); } };
+    anim = requestAnimationFrame(pas);
+  }
+  function bilan() {
+    const bons = CLES.filter((k) => pred[k] === GEO[k].rep).length, el = UI.$("#bilan");
+    el.className = "defi-fb " + (bons === 3 ? "ok" : "ko");
+    el.innerHTML = (bons === 3 ? t("✓ Trois bonnes prédictions.", "✓ Three correct predictions.") : t(`✗ ${bons} bonne(s) prédiction(s) sur 3.`, `✗ ${bons} correct prediction(s) out of 3.`)) +
+      "<ul style='margin:6px 0 0 18px;padding:0'>" + CLES.map((k) => `<li><b>${GEO[k].nom}</b> ${pred[k] === GEO[k].rep ? "✓" : "✗"} — ${EXPL[k]}</li>`).join("") + "</ul>";
+  }
+  function etapes() {
+    const e = [t("① Prédire", "① Predict"), t("② Simuler", "② Simulate"), t("③ Comprendre", "③ Understand")];
+    const cur = fini ? 2 : enCours ? 1 : 0;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+  init(); boutons(); etapes();
+  // capture : prédictions faites et simulation terminée
+  window.__etat = (o) => { if (o.fin) { CLES.forEach((k, i) => scenes[i].q.choisir(GEO[k].rep)); init(); avancer(1e9); fini = true; bilan(); boutons(); etapes(); scenes.forEach((s) => s.c.redraw()); cd.redraw(); } };
+  if (UI.param("ouvert")) window.addEventListener("load", () => setTimeout(() => window.__etat({ fin: 1 }), 120));
+})();
+</script>
+</body>
+</html>

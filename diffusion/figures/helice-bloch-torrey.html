@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="The magnetization helix and its fading">L'hélice d'aimantation et son effacement</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #chr { height: 84px; } #v3 { height: 320px; } #ps { height: 320px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card" style="margin-bottom:10px"><div class="plot" id="chr"></div></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="Transverse magnetization along the voxel (drag to rotate)">Aimantation transverse le long du voxel (glissez pour tourner)</h4>
+    <div class="plot" id="v3"></div>
+    <div class="note" data-en="One arrow every 1.3 µm over 80 µm. The thin curve joins their tips.">Une flèche tous les 1,3 µm sur 80 µm. La courbe fine relie leurs pointes.</div>
+  </div>
+  <div class="card">
+    <h4 data-en="Helix amplitude A(t) and voxel signal">Amplitude de l'hélice A(t) et signal du voxel</h4>
+    <div class="plot" id="ps"></div>
+    <div class="readout" id="ro"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const T1 = 5, DEL = 15, DEL2 = 35, T180 = 30, TE = 60, TMAX = 64, L = 80, NA = 61, DT = 0.05, NS = Math.round(TMAX / DT);
+  const P = { D: 1.0, G: 40 };
+  let tt = 0;
+
+  // q(t) physique (pente de l'hélice, rad/µm) : le 180° change son signe
+  const Gt = (x) => ((x >= T1 && x < T1 + DEL) || (x >= T1 + DEL2 && x < T1 + DEL2 + DEL) ? P.G : 0);
+  const Q = new Float64Array(NS + 1), A = new Float64Array(NS + 1), B = new Float64Array(NS + 1);
+  function calc() {
+    const k = DIFF.GAMMA * 1e-6;
+    let q = 0, I = 0;
+    for (let i = 0; i <= NS; i++) {
+      Q[i] = q; B[i] = 1000 * I; A[i] = Math.exp(-P.D * I);     // A = exp(−D ∫ q² dt)  (eq-bloch-torrey → A(t))
+      const x = i * DT;
+      I += q * q * DT;
+      q += k * Gt(x) * DT;
+      if (x < T180 && x + DT >= T180) q = -q;
+    }
+  }
+  const idx = () => Math.min(NS, Math.round(tt / DT));
+  const voxel = (i) => { const u = Q[i] * L / 2; return A[i] * (Math.abs(u) < 1e-9 ? 1 : Math.abs(Math.sin(u) / u)); };
+
+  // ------------------------------------------------------------ contrôles
+  const anim = new UI.Anim((dt) => {
+    tt += dt * TMAX / 10;
+    if (tt >= TMAX) { tt = TMAX; sT.set(tt, true); redraw(); return false; }
+    sT.set(tt, true); redraw();
+  });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); tt = 0; sT.set(0, true); redraw(); }, "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps", "Time"), min: 0, max: TMAX, step: DT, value: 0, unit: "ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { anim.pause(); tt = v; redraw(); } });
+  const sD = UI.slider("#ctl", { label: t("Coefficient de diffusion D", "Diffusion coefficient D"), min: 0, max: 3, step: 0.05, value: P.D, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D = v; calc(); redraw(); } });
+  const sG = UI.slider("#ctl", { label: t("Amplitude du gradient G", "Gradient amplitude G"), min: 0, max: 60, step: 1, value: P.G, unit: "mT/m", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.G = v; calc(); redraw(); } });
+
+  // ------------------------------------------------------------ chronogramme
+  const cc = UI.canvas("#chr", (ctx, w, h) => {
+    pc.frame(ctx, w, h);
+    const xs = [], ys = [], z = [];
+    for (let i = 0; i <= 800; i++) { const x = TMAX * i / 800; xs.push(x); ys.push(Gt(x)); z.push(0); }
+    pc.area(xs, z, ys, UI.css("--accent"), 0.25); pc.line(xs, ys, { color: UI.css("--accent"), width: 2 });
+    pc.vline(0.15, { color: UI.css("--c-violet"), width: 2, label: "90°" });
+    pc.vline(T180, { color: UI.css("--c-violet"), width: 2, label: "180°" });
+    pc.vline(TE, { color: UI.css("--c-rouge"), width: 1.5, dash: [4, 3], label: t("écho", "echo"), labelLeft: true });
+    pc.vline(tt, { color: UI.css("--ink"), width: 1.6 });
+  });
+  const pc = new UI.Plot(cc, { x: { min: 0, max: TMAX }, y: { min: 0, max: 66, ticks: [0, 30, 60], label: "G" }, pad: { l: 46, r: 14, t: 4, b: 18 } });
+
+  // ------------------------------------------------------------ hélice 3D
+  const hex = (c) => { c = c.replace("#", ""); return [0, 2, 4].map((k) => parseInt(c.slice(k, k + 2), 16)); };
+  function couleur(u) {
+    const a = hex(UI.css(u < 0 ? "--neg" : "--pos")), m = hex(UI.css("--mid")), f = Math.abs(u);
+    return `rgb(${[0, 1, 2].map((k) => Math.round(m[k] + (a[k] - m[k]) * f)).join(",")})`;
+  }
+  const YS = 1.35 / (L / 2), RS = 0.62;              // échelles : position -> axe y de la vue, |M| -> rayon
+  const c3 = UI.canvas("#v3", (ctx, w, h) => {
+    v.zoom = Math.min(0.40, w / (2 * 1.75 * 1.25 * Math.min(w, h)));
+    v.begin(ctx, w, h);
+    const i = idx(), q = Q[i], a = A[i], muted = UI.css("--muted");
+    // axe des positions
+    const p0 = v.P([0, -1.55, 0]), p1 = v.P([0, 1.6, 0]);
+    UI.arrow(ctx, p0[0], p0[1], p1[0], p1[1], UI.css("--axis"), 1.3, 7);
+    UI.text(ctx, t("position x", "position x"), p1[0], p1[1] - 13, { align: "right", color: muted, size: 11, halo: true });
+    // cercle de référence |M| = 1 au centre, et axes Mx (vertical), My
+    const circ = []; for (let k = 0; k <= 60; k++) { const g = 2 * Math.PI * k / 60; circ.push([RS * Math.sin(g), 0, RS * Math.cos(g)]); }
+    v.path(circ, UI.css("--grid"), 1.1, 1, [4, 4]);
+    const z1 = v.P([0, 0, RS * 1.25]); UI.text(ctx, "Mx", z1[0] + 5, z1[1], { color: muted, size: 11 });
+    const x1 = v.P([RS * 1.25, 0, 0]); UI.text(ctx, "My", x1[0] + 5, x1[1], { color: muted, size: 11 });
+    // courbe des pointes
+    const tips = [];
+    for (let k = 0; k <= 400; k++) { const p = -L / 2 + L * k / 400, ph = q * p; tips.push([RS * a * Math.sin(ph), p * YS, RS * a * Math.cos(ph)]); }
+    v.path(tips, UI.css("--ink2"), 1, 0.6);
+    // flèches, de l'arrière vers l'avant
+    const fl = [];
+    for (let k = 0; k < NA; k++) { const p = -L / 2 + L * k / (NA - 1), ph = q * p; fl.push({ p, v: [RS * a * Math.sin(ph), p * YS, RS * a * Math.cos(ph)] }); }
+    fl.sort((m, n) => v.P(n.v)[2] - v.P(m.v)[2]);
+    fl.forEach(({ p, v: vec }) => {
+      const o = v.P([0, vec[1], 0]), e = v.P(vec);
+      UI.arrow(ctx, o[0], o[1], e[0], e[1], couleur(p / (L / 2)), 1.6, 5);
+    });
+    UI.text(ctx, "t = " + UI.fmt(tt, 1) + " ms", w - 8, 14, { align: "right", color: UI.css("--ink"), size: 12.5, weight: "600", halo: true });
+    UI.text(ctx, t("pas de l'hélice : ", "helix pitch: ") + (Math.abs(q) < 1e-4 ? "∞" : UI.fmt(2 * Math.PI / Math.abs(q), 0) + " µm"), w - 8, 32, { align: "right", color: UI.css("--ink2"), size: 11.5, halo: true });
+  });
+  const v = new UI.View3D(c3, { az: -72, el: 16, zoom: 0.40 });
+
+  // ------------------------------------------------------------ A(t) et signal du voxel
+  const cs = UI.canvas("#ps", (ctx, w, h) => {
+    ps.frame(ctx, w, h);
+    const i = idx(), xs = [], ya = [], yv = [];
+    for (let j = 0; j <= i; j += 2) { xs.push(j * DT); ya.push(A[j]); yv.push(voxel(j)); }
+    ps.vline(T180, { color: UI.css("--c-violet"), width: 1, dash: [3, 3] });
+    ps.vline(TE, { color: UI.css("--c-rouge"), width: 1, dash: [4, 3] });
+    ps.hline(A[Math.round(TE / DT)], { color: UI.css("--muted"), dash: [3, 4], width: 1, label: "e^(−bD) = " + UI.fmt(A[Math.round(TE / DT)], 2) });
+    ps.line(xs, ya, { color: UI.css("--c-violet"), width: 2.4 });
+    ps.line(xs, yv, { color: UI.css("--m-sum"), width: 2 });
+    ps.dot(i * DT, A[i], { color: UI.css("--c-violet"), label: "A(t)", dx: 8, dy: -10 });
+    ps.dot(i * DT, voxel(i), { color: UI.css("--m-sum"), label: t("signal", "signal"), dx: 8, dy: voxel(i) < 0.15 ? -12 : 12 });
+  });
+  const ps = new UI.Plot(cs, { x: { min: 0, max: TMAX, label: t("temps (ms)", "time (ms)") }, y: { min: 0, max: 1.08, label: t("amplitude / S₀", "amplitude / S₀") }, pad: { l: 46, r: 12, t: 8, b: 36 } });
+
+  function story() {
+    let step, txt;
+    const i = idx();
+    if (tt < T1) {
+      step = t("Après le 90°", "After the 90°");
+      txt = t("Toutes les flèches sont alignées : l'aimantation est la même partout dans le voxel.", "All arrows are aligned: the magnetization is the same everywhere in the voxel.");
+    } else if (tt < T1 + DEL) {
+      step = t("Le gradient enroule l'hélice", "The gradient winds the helix");
+      txt = t("Chaque flèche tourne d'autant plus vite qu'elle est loin du centre. Vue le long du voxel, l'aimantation dessine une hélice qui se resserre. Leur somme, le signal, s'effondre parce que les flèches pointent dans toutes les directions.",
+              "Each arrow turns faster the further it is from the centre. Seen along the voxel, the magnetization traces a helix that keeps tightening. Their sum, the signal, collapses because the arrows point in every direction.");
+    } else if (tt < T180) {
+      step = t("La diffusion efface l'hélice", "Diffusion fades the helix");
+      txt = P.D === 0
+        ? t("Sans diffusion, l'hélice reste figée et garde toute son amplitude.", "Without diffusion, the helix stays frozen and keeps its full amplitude.")
+        : t("Gradient éteint, le pas de l'hélice ne change plus. Mais des molécules venues de positions voisines se mélangent, avec des phases différentes : les flèches raccourcissent toutes de la même façon. C'est la diffusion de l'aimantation, le troisième terme de l'équation de Bloch-Torrey.",
+            "Gradient off, the pitch of the helix no longer changes. But molecules coming from nearby positions mix, with different phases: all the arrows shorten in the same way. This is the diffusion of the magnetization, the third term of the Bloch-Torrey equation.");
+    } else if (tt < T1 + DEL2 + DEL) {
+      step = t("Le 180° puis le second lobe", "The 180° then the second lobe");
+      txt = t("Le 180° inverse le sens de l'hélice, et le second lobe la déroule. L'amplitude continue de baisser tant que l'hélice existe : plus elle est serrée, plus la baisse est rapide.",
+              "The 180° reverses the helix, and the second lobe unwinds it. The amplitude keeps dropping as long as the helix exists: the tighter it is, the faster the drop.");
+    } else {
+      step = t("À l'écho", "At the echo");
+      txt = t(`L'hélice est entièrement déroulée, toutes les flèches pointent de nouveau dans la même direction et le signal du voxel retrouve l'amplitude A = ${UI.fmt(A[i], 2)}. Elle vaut exactement e^(−bD), avec b = ${UI.fmt(B[i], 0)} s/mm², l'aire sous q(t)².`,
+              `The helix is fully unwound, all the arrows point the same way again and the voxel signal recovers the amplitude A = ${UI.fmt(A[i], 2)}. It is exactly e^(−bD), with b = ${UI.fmt(B[i], 0)} s/mm², the area under q(t)².`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  function redraw() {
+    cc.redraw(); c3.redraw(); cs.redraw(); story();
+    const i = idx();
+    UI.$("#ro").innerHTML = t(`b accumulé jusqu'ici = <b>${UI.fmt(B[i], 0)}</b> s/mm² · A(t) = <b>${UI.fmt(A[i], 3)}</b> · signal du voxel = <b>${UI.fmt(voxel(i), 3)}</b>`,
+                              `b accumulated so far = <b>${UI.fmt(B[i], 0)}</b> s/mm² · A(t) = <b>${UI.fmt(A[i], 3)}</b> · voxel signal = <b>${UI.fmt(voxel(i), 3)}</b>`);
+  }
+  calc(); redraw();
+  window.__etat = (o, temps) => { anim.pause(); Object.assign(P, o); sD.set(P.D, true); sG.set(P.G, true); calc(); tt = temps == null ? TMAX : temps; sT.set(tt, true); redraw(); };
+})();
+</script>
+</body>
+</html>

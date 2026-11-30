@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Why long lobes shrink the pore">Pourquoi des lobes longs rétrécissent le pore</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pa, #pb { height: 250px; } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div id="q1"></div>
+<div class="controls" id="ctl" style="margin-top:8px"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="One molecule between the walls (a = 10 µm)">Une molécule entre les parois (a = 10 µm)</h4>
+    <div class="plot" id="pa"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="What the phase sees, over 2000 molecules">Ce que voit la phase, sur 2000 molécules</h4>
+    <div class="plot" id="pb"></div>
+  </div>
+</div>
+<div class="legend" id="leg" style="margin-top:6px"></div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div id="q2"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Séquence de Stejskal-Tanner, Δ = 30 ms, deux parois réfléchissantes distantes de a = 10 µm, D₀ = 2 µm²/ms.
+  // La phase d'une molécule vaut γGδ (m₁ − m₂), où m₁ et m₂ sont ses positions MOYENNES pendant chaque lobe.
+  // ADC = Var(m₂ − m₁) / (2 (Δ − δ/3)) ; avec des impulsions brèves, m = position instantanée et ADC = D(Δ).
+  const A = 10, D0 = 2, DL = 30, DT = 0.05, N = 2000;
+  const P = { d: 1, mol: 1, vu: false };
+  const COUL = { fini: "--c-violet", bref: "--muted", traj: "--ink", lobe: "--accent" };
+  const c = (k) => UI.css(COUL[k]);
+
+  // Simulation : les mêmes molécules (même graine) pour chaque δ, pour que seul l'effet de δ change.
+  function simuler(d, graine, n) {
+    const r = DEFI.rng(graine), st = Math.sqrt(2 * D0 * DT), nT = Math.round((DL + d) / DT), nd = Math.max(1, Math.round(d / DT)), nD = Math.round(DL / DT);
+    const dm = new Float64Array(n), dx = new Float64Array(n);
+    let chemin = null;
+    for (let i = 0; i < n; i++) {
+      let x = (r() - 0.5) * A, s1 = 0, s2 = 0, x0 = x, xD = x;
+      if (i === 0) chemin = [x];
+      for (let k = 1; k <= nT; k++) {
+        x += st * r.gauss();
+        if (x > A / 2) x = A - x; else if (x < -A / 2) x = -A - x;
+        if (k <= nd) s1 += x;
+        if (k > nD && k <= nD + nd) s2 += x;
+        if (k === nD) xD = x;
+        if (i === 0) chemin.push(x);
+      }
+      dm[i] = s2 / nd - s1 / nd; dx[i] = xD - x0;
+    }
+    return { dm, dx, chemin, nd };
+  }
+  const variance = (v) => { let m = 0; for (const x of v) m += x; m /= v.length; let s = 0; for (const x of v) s += (x - m) ** 2; return s / (v.length - 1); };
+  const adcFini = (sim, d) => variance(sim.dm) / (2 * (DL - d / 3));
+  const adcBref = (sim) => variance(sim.dx) / (2 * DL);
+  // valeurs de référence pour la question 2 (mêmes molécules)
+  const REF1 = adcFini(simuler(1, 77, N), 1), REF20 = adcFini(simuler(20, 77, N), 20);
+
+  // ------------------------------------------------------------ question 1
+  const q1 = DEFI.choix("#q1", {
+    question: t("<b>① Prédisez d'abord.</b> À Δ = 30 ms fixé, on allonge les lobes de gradient (δ de 1 à 20 ms). L'ADC mesuré dans ce pore va-t-il…",
+                "<b>① Predict first.</b> With Δ = 30 ms fixed, the gradient lobes are lengthened (δ from 1 to 20 ms). Will the ADC measured in this pore…"),
+    options: [["monte", t("augmenter", "increase")], ["baisse", t("diminuer", "decrease")], ["pareil", t("ne pas changer", "stay the same")]],
+    bonne: "baisse",
+    explication: (v, ok) => ok ? t("C'est la bonne intuition. Faites maintenant varier δ et regardez pourquoi sur les deux graphes.", "That is the right intuition. Now vary δ and look at why on the two plots.")
+                               : t("Ce n'est pas ce qui se passe. Faites varier δ et observez la largeur de l'histogramme violet, à droite.", "That is not what happens. Vary δ and watch the width of the purple histogram on the right."),
+    onChoix: () => { P.vu = true; etapes(); },
+  });
+
+  // ------------------------------------------------------------- contrôles
+  const sD = UI.slider("#ctl", { label: t("Durée des lobes δ", "Lobe duration δ"), min: 0.5, max: 30, log: true, round: (v) => (v < 10 ? Math.round(v * 10) / 10 : Math.round(v)), value: P.d, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.d = v; planifie(); } });
+  UI.button("#ctl", t("Autre molécule", "Another molecule"), () => { P.mol++; planifie(); });
+
+  let sim = null, attente = false;
+  function planifie() { if (attente) return; attente = true; requestAnimationFrame(() => { attente = false; calc(); }); }
+  function calc() {
+    sim = simuler(P.d, 77, N);
+    const un = simuler(P.d, 1000 + P.mol, 1);
+    sim.chemin = un.chemin;
+    ca.redraw(); cb.redraw(); lecture(); etapes();
+  }
+
+  // ------------------------------------------------------------------ tracés
+  const ca = UI.canvas("#pa", (ctx, w, h) => {
+    if (!sim) return;
+    pa.x = { min: 0, max: DL + 30, label: t("temps (ms)", "time (ms)") };
+    pa.y = { min: -A / 2 - 0.6, max: A / 2 + 0.6, ticks: [-5, 0, 5], label: "x (µm)" };
+    pa.frame(ctx, w, h);
+    pa.area([0, P.d], [-A / 2, -A / 2], [A / 2, A / 2], c("lobe"), 0.13);
+    pa.area([DL, DL + P.d], [-A / 2, -A / 2], [A / 2, A / 2], c("lobe"), 0.13);
+    pa.hline(A / 2, { color: UI.css("--axis"), width: 2 }); pa.hline(-A / 2, { color: UI.css("--axis"), width: 2 });
+    const ch = sim.chemin, ts = ch.map((_, k) => k * DT);
+    pa.line(ts, ch, { color: c("traj"), width: 1, alpha: 0.8 });
+    const nd = sim.nd, m1 = ch.slice(1, nd + 1).reduce((s, x) => s + x, 0) / nd, n0 = Math.round(DL / DT), m2 = ch.slice(n0 + 1, n0 + nd + 1).reduce((s, x) => s + x, 0) / nd;
+    pa.line([0, P.d], [m1, m1], { color: c("fini"), width: 4 }); pa.line([DL, DL + P.d], [m2, m2], { color: c("fini"), width: 4 });
+    pa.dot(0, ch[0], { color: c("bref"), r: 4 }); pa.dot(DL, ch[n0], { color: c("bref"), r: 4 });
+  });
+  const pa = new UI.Plot(ca, { x: { min: 0, max: 60 }, y: { min: -6, max: 6 }, pad: { l: 44, r: 10, t: 10, b: 36 } });
+  function histo(v, nb, lo, hi) { const hgt = new Array(nb).fill(0), w = (hi - lo) / nb; for (const x of v) { const k = Math.floor((x - lo) / w); if (k >= 0 && k < nb) hgt[k]++; } return hgt.map((n) => n / (v.length * w)); }
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    if (!sim) return;
+    const NB = 40, lo = -A, hi = A, hb = histo(sim.dx, NB, lo, hi), hf = histo(sim.dm, NB, lo, hi), ymax = Math.max(0.35, ...hf) * 1.1;
+    pb.x = { min: lo, max: hi, label: t("déplacement « vu » par la phase (µm)", "displacement \"seen\" by the phase (µm)") };
+    pb.y = { min: 0, max: ymax, label: t("densité", "density") };
+    pb.frame(ctx, w, h);
+    const xs = [], yb = [], yf = [];
+    for (let k = 0; k < NB; k++) { const x0 = lo + k * (hi - lo) / NB, x1 = x0 + (hi - lo) / NB; xs.push(x0, x1); yb.push(hb[k], hb[k]); yf.push(hf[k], hf[k]); }
+    pb.area(xs, xs.map(() => 0), yb, c("bref"), 0.25); pb.line(xs, yb, { color: c("bref"), width: 1.4 });
+    pb.area(xs, xs.map(() => 0), yf, c("fini"), 0.25); pb.line(xs, yf, { color: c("fini"), width: 2 });
+  });
+  const pb = new UI.Plot(cb, { x: { min: -10, max: 10 }, y: { min: 0, max: 0.4 }, pad: { l: 44, r: 10, t: 10, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${c(k)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("lobe")}${t("lobes de gradient", "gradient lobes")}</span><span>${sw("fini")}${t("position moyenne pendant chaque lobe ; histogramme de m₂ − m₁", "mean position during each lobe; histogram of m₂ − m₁")}</span>` +
+      `<span>${sw("bref")}${t("impulsions brèves : positions à 0 et à Δ ; histogramme de x(Δ) − x(0)", "brief pulses: positions at 0 and Δ; histogram of x(Δ) − x(0)")}</span>`;
+  }
+  UI.onTheme(legende); legende();
+  function lecture() {
+    const af = adcFini(sim, P.d), ab = adcBref(sim);
+    const dTxt = UI.fmt(P.d, P.d < 10 ? 1 : 0);
+    UI.$("#ro").innerHTML = t(`Avec δ = ${dTxt} ms, l'écart-type de m₂ − m₁ vaut <b>${UI.fmt(Math.sqrt(variance(sim.dm)), 2)} µm</b> et ADC/D₀ vaut <b>${UI.fmt(af / D0, 3)}</b>. Avec des impulsions brèves, on aurait ${UI.fmt(Math.sqrt(variance(sim.dx)), 2)} µm et ${UI.fmt(ab / D0, 3)}.`,
+                              `With δ = ${dTxt} ms, the standard deviation of m₂ − m₁ is <b>${UI.fmt(Math.sqrt(variance(sim.dm)), 2)} µm</b> and ADC/D₀ is <b>${UI.fmt(af / D0, 3)}</b>. With brief pulses, it would be ${UI.fmt(Math.sqrt(variance(sim.dx)), 2)} µm and ${UI.fmt(ab / D0, 3)}.`);
+  }
+  function etapes() {
+    const e = [t("① Prédire", "① Predict"), t("② Faire varier δ", "② Vary δ"), t("③ Mesurer le rapport", "③ Measure the ratio")];
+    const cur = !P.vu ? 0 : P.d < 5 ? 1 : 2;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+
+  // ------------------------------------------------------------ question 2
+  DEFI.reponse("#q2", { label: t("<b>② Relevez ADC/D₀ à δ = 1 ms puis à δ = 20 ms.</b> Par quel facteur l'ADC est-il divisé ?", "<b>② Read ADC/D₀ at δ = 1 ms then at δ = 20 ms.</b> By what factor is the ADC divided?"),
+    verifier: (v) => {
+      const vrai = REF1 / REF20, e = DEFI.ecart(v, vrai);
+      return e <= 12 ? { ok: true, msg: t(`Oui, environ ${UI.fmt(vrai, 1)}. Si on lit cet ADC avec la formule a²/12t des impulsions brèves, le pore paraît ${UI.fmt(Math.sqrt(vrai), 1)} fois plus petit, alors que rien n'a changé dans le tissu. Seule la séquence a changé.`, `Yes, about ${UI.fmt(vrai, 1)}. If this ADC is read with the brief-pulse formula a²/12t, the pore looks ${UI.fmt(Math.sqrt(vrai), 1)} times smaller, although nothing has changed in the tissue. Only the sequence has.`) }
+                     : { ok: false, msg: t(`Écart de ${e} %. Placez δ exactement à 1 ms puis à 20 ms et divisez les deux valeurs de ADC/D₀ affichées sous les graphes.`, `${e}% off. Set δ exactly to 1 ms then to 20 ms and divide the two ADC/D₀ values shown below the plots.`) };
+    } });
+  DEFI.solution("#sol", t("La phase ne dépend pas de la position de la molécule à un instant donné, mais de sa position moyenne pendant chaque lobe. Pendant un lobe long, la molécule fait plusieurs allers-retours entre les parois, et sa position moyenne reste près du centre (traits violets, à gauche). La différence m₂ − m₁ est donc beaucoup moins dispersée que le déplacement instantané (l'histogramme violet est plus étroit que le gris). Le signal s'atténue moins, l'ADC baisse et le pore paraît plus petit. Avec des lobes de 20 ms, l'ADC est environ deux fois plus faible qu'avec des impulsions brèves, comme le prédit l'approximation de la phase gaussienne de la figure précédente. La simulation et le calcul donnent la même valeur.",
+    "The phase does not depend on the molecule's position at a given instant, but on its average position during each lobe. During a long lobe, the molecule makes several round trips between the walls, and its average position stays near the centre (purple bars, left). The difference m₂ − m₁ is therefore much less spread out than the instantaneous displacement (the purple histogram is narrower than the grey one). The signal is attenuated less, the ADC drops and the pore looks smaller. With 20 ms lobes, the ADC is about half that of brief pulses, as the Gaussian phase approximation of the previous figure predicts. The simulation and the calculation give the same value."));
+
+  calc();
+  window.__etat = (o) => { if (o.d) { P.d = o.d; sD.set(o.d, true); } if (o.choix) q1.choisir(o.choix); calc(); };
+})();
+</script>
+</body>
+</html>

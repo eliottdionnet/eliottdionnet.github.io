@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Why moving spins lose signal">Pourquoi les spins qui bougent perdent du signal</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #chr { height: 84px; } #pph { height: 270px; } #psg { height: 270px; }
+</style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Guided tour:">Parcours guidé :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="card" style="margin-bottom:10px">
+  <div class="plot" id="chr"></div>
+</div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="Phase of each spin versus its position">Phase de chaque spin en fonction de sa position</h4>
+    <div class="plot" id="pph"></div>
+    <div class="note" data-en="One dot per spin. Its colour is its starting position (blue on the left, red on the right).">Un point par spin. Sa couleur est sa position de départ (bleu à gauche, rouge à droite).</div>
+  </div>
+  <div class="card">
+    <h4 data-en="Voxel signal (sum of all spins)">Signal du voxel (somme de tous les spins)</h4>
+    <div class="plot" id="psg"></div>
+    <div class="readout" id="ro"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Séquence fixe : 90° à 0, lobes de 15 ms séparés de 35 ms, 180° à 30 ms, écho à 60 ms
+  const T1 = 5, DEL = 15, DEL2 = 35, TE = 60, T180 = 30, TMAX = 64;
+  const DT = 0.2, NS = Math.round(TMAX / DT), N = 320, LX = 40;
+  const P = { D: 0.8, G: 30 };
+  let tt = 0, etape = 2;
+
+  const rnd = DIFF.rng(7);
+  const x0 = new Float32Array(N), inc = new Float32Array(N * NS);
+  for (let i = 0; i < N; i++) x0[i] = -LX + 2 * LX * (i + 0.5) / N;
+  for (let i = 0; i < inc.length; i++) inc[i] = rnd.gauss();
+  const X = new Float32Array(N * (NS + 1)), PH = new Float32Array(N * (NS + 1)), SIG = new Float32Array(NS + 1);
+  const Gt = (x) => ((x >= T1 && x < T1 + DEL) || (x >= T1 + DEL2 && x < T1 + DEL2 + DEL) ? P.G : 0);
+
+  function simuler() {
+    const pas = Math.sqrt(2 * P.D * DT), k180 = Math.round(T180 / DT);
+    for (let i = 0; i < N; i++) { X[i * (NS + 1)] = x0[i]; PH[i * (NS + 1)] = 0; }
+    for (let k = 0; k < NS; k++) {
+      const g = DIFF.GAMMA * Gt(k * DT) * 1e-6 * DT;
+      for (let i = 0; i < N; i++) {
+        const o = i * (NS + 1) + k;
+        let ph = PH[o] + g * X[o];
+        if (k + 1 === k180) ph = -ph;                    // le 180° retourne toutes les phases
+        PH[o + 1] = ph;
+        X[o + 1] = X[o] + pas * inc[i * NS + k];
+      }
+    }
+    for (let k = 0; k <= NS; k++) {
+      let c = 0, s = 0;
+      for (let i = 0; i < N; i++) { const ph = PH[i * (NS + 1) + k]; c += Math.cos(ph); s += Math.sin(ph); }
+      SIG[k] = Math.hypot(c, s) / N;
+    }
+  }
+  const bval = () => DIFF.b(P.G, DEL, DEL2);
+  const theo = () => DIFF.att(bval(), P.D);
+
+  // ------------------------------------------------------------ contrôles
+  const anim = new UI.Anim((dt) => {
+    tt += dt * TMAX / 9;
+    if (tt >= TMAX) { tt = TMAX; sT.set(tt, true); redraw(); return false; }
+    sT.set(tt, true); redraw();
+  });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); tt = 0; sT.set(0, true); redraw(); }, "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps", "Time"), min: 0, max: TMAX, step: DT, value: 0, unit: "ms",
+    fmt: (v) => UI.fmt(v, 1), onInput: (v) => { anim.pause(); tt = v; redraw(); } });
+  const sD = UI.slider("#ctl", { label: t("Coefficient de diffusion D", "Diffusion coefficient D"), min: 0, max: 3, step: 0.05, value: P.D, unit: "×10⁻³ mm²/s",
+    fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D = v; etape = 0; simuler(); redraw(); } });
+  const sG = UI.slider("#ctl", { label: t("Amplitude du gradient G", "Gradient amplitude G"), min: 0, max: 60, step: 1, value: P.G, unit: "mT/m",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.G = v; etape = 0; simuler(); redraw(); } });
+
+  const PRESETS = [
+    [t("① Spins immobiles", "① Static spins"), { D: 0, G: 30 }],
+    [t("② Eau dans un tissu", "② Water in tissue"), { D: 0.8, G: 30 }],
+    [t("③ Eau libre (LCR)", "③ Free water (CSF)"), { D: 3, G: 30 }],
+  ];
+  const btns = PRESETS.map(([lab, o], i) => UI.button("#pre", lab, () => {
+    anim.pause(); Object.assign(P, o); sD.set(P.D, true); sG.set(P.G, true); etape = i + 1;
+    simuler(); tt = 0; sT.set(0, true); redraw(); anim.play();
+  }, "btn"));
+
+  // ------------------------------------------------------------ chronogramme
+  const cc = UI.canvas("#chr", (ctx, w, h) => {
+    pc.frame(ctx, w, h);
+    const xs = [], ys = [], z = [];
+    for (let i = 0; i <= 800; i++) { const x = TMAX * i / 800; xs.push(x); ys.push(Gt(x)); z.push(0); }
+    pc.area(xs, z, ys, UI.css("--accent"), 0.25); pc.line(xs, ys, { color: UI.css("--accent"), width: 2 });
+    pc.vline(0.15, { color: UI.css("--c-violet"), width: 2, label: "90°" });
+    pc.vline(T180, { color: UI.css("--c-violet"), width: 2, label: "180°" });
+    pc.vline(TE, { color: UI.css("--c-rouge"), width: 1.5, dash: [4, 3], label: t("écho", "echo"), labelLeft: true });
+    pc.vline(tt, { color: UI.css("--ink"), width: 1.6 });
+  });
+  const pc = new UI.Plot(cc, { x: { min: 0, max: TMAX, label: "" }, y: { min: 0, max: 66, ticks: [0, 30, 60], label: "G" }, pad: { l: 46, r: 14, t: 4, b: 18 } });
+
+  // ------------------------------------------------------------ phase / position
+  const hex = (c) => { c = c.replace("#", ""); return [0, 2, 4].map((k) => parseInt(c.slice(k, k + 2), 16)); };
+  function couleur(u) {       // u dans [-1, 1]
+    const a = hex(UI.css(u < 0 ? "--neg" : "--pos")), m = hex(UI.css("--mid")), f = Math.abs(u);
+    return `rgb(${[0, 1, 2].map((k) => Math.round(m[k] + (a[k] - m[k]) * f)).join(",")})`;
+  }
+  const cp = UI.canvas("#pph", (ctx, w, h) => {
+    const k = Math.min(NS, Math.round(tt / DT));
+    const ym = Math.max(Math.PI, 1.2 * DIFF.q(P.G, DEL) * LX);
+    pp.y = { min: -ym, max: ym, label: t("phase (rad)", "phase (rad)") };
+    pp.frame(ctx, w, h);
+    pp.clip();
+    for (let i = 0; i < N; i++) {
+      const o = i * (NS + 1) + k, px = pp.X(X[o]), py = pp.Y(PH[o]);
+      ctx.fillStyle = couleur(x0[i] / LX); ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.arc(px, py, 2.4, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.globalAlpha = 1; pp.unclip();
+    UI.text(ctx, "t = " + UI.fmt(tt, 1) + " ms", pp.R - 4, pp.T + 9, { align: "right", color: UI.css("--ink"), size: 12.5, weight: "600", halo: true });
+  });
+  const pp = new UI.Plot(cp, { x: { min: -LX - 14, max: LX + 14, label: t("position x (µm)", "position x (µm)") }, y: { min: -4, max: 4 }, pad: { l: 50, r: 12, t: 8, b: 36 } });
+
+  // ------------------------------------------------------------ signal
+  const cs = UI.canvas("#psg", (ctx, w, h) => {
+    ps.frame(ctx, w, h);
+    const k = Math.min(NS, Math.round(tt / DT)), xs = [], ys = [];
+    for (let j = 0; j <= k; j++) { xs.push(j * DT); ys.push(SIG[j]); }
+    ps.vline(T180, { color: UI.css("--c-violet"), width: 1, dash: [3, 3] });
+    ps.vline(TE, { color: UI.css("--c-rouge"), width: 1, dash: [4, 3] });
+    ps.hline(theo(), { color: UI.css("--muted"), dash: [3, 4], width: 1, label: "e^(−bD) = " + UI.fmt(theo(), 2) });
+    ps.line(xs, ys, { color: UI.css("--m-sum"), width: 2.4 });
+    ps.dot(k * DT, SIG[k], { color: UI.css("--m-sum") });
+  });
+  const ps = new UI.Plot(cs, { x: { min: 0, max: TMAX, label: t("temps (ms)", "time (ms)") }, y: { min: 0, max: 1.08, label: "|S| / S₀" }, pad: { l: 46, r: 12, t: 8, b: 36 } });
+
+  // ------------------------------------------------------------ texte
+  function story() {
+    let step, txt;
+    if (tt < T1) {
+      step = t("Juste après le 90°", "Just after the 90°");
+      txt = t("Tous les spins pointent dans la même direction, leur phase est nulle et le signal est maximal.", "All spins point in the same direction, their phase is zero and the signal is maximal.");
+    } else if (tt < T1 + DEL) {
+      step = t("Premier lobe", "First lobe");
+      txt = t("Le gradient ajoute un champ proportionnel à x. Les spins de droite tournent plus vite, ceux de gauche moins vite. Les phases forment une rampe de plus en plus raide et le signal s'effondre.", "The gradient adds a field proportional to x. Spins on the right precess faster, those on the left slower. The phases form an ever steeper ramp and the signal collapses.");
+    } else if (tt < T180) {
+      step = t("Entre les lobes", "Between the lobes");
+      txt = P.D === 0
+        ? t("Gradient éteint, la rampe reste figée. Chaque spin garde une phase qui code sa position.", "Gradient off, the ramp stays frozen. Each spin keeps a phase that encodes its position.")
+        : t("Gradient éteint, les phases ne changent plus, mais les spins continuent de se déplacer. Chaque point glisse horizontalement et emporte sa phase avec lui : la rampe s'épaissit.", "Gradient off, the phases no longer change, but the spins keep moving. Each dot slides sideways and carries its phase along: the ramp thickens.");
+    } else if (tt < T1 + DEL2) {
+      step = t("Après le 180°", "After the 180°");
+      txt = t("Le 180° change le signe de toutes les phases. La rampe est retournée, comme dans un écho de spin ordinaire.", "The 180° flips the sign of every phase. The ramp is mirrored, as in an ordinary spin echo.");
+    } else if (tt < T1 + DEL2 + DEL) {
+      step = t("Second lobe", "Second lobe");
+      txt = t("Le même gradient redresse la rampe. Un spin revenu à sa place retrouve exactement la phase qu'il avait perdue. Un spin qui s'est déplacé reçoit une correction qui ne correspond plus à sa phase de départ.", "The same gradient straightens the ramp. A spin that is back in place recovers exactly the phase it had lost. A spin that has moved receives a correction that no longer matches its initial phase.");
+    } else {
+      step = t("À l'écho", "At the echo");
+      txt = P.D === 0
+        ? t("Tous les points sont revenus sur la ligne zéro. Le signal est entièrement récupéré : des spins immobiles ne voient pas les gradients de diffusion.", "All dots are back on the zero line. The signal is fully recovered: static spins do not feel the diffusion gradients.")
+        : t(`Les points restent dispersés autour de zéro. Plus un spin a bougé, plus sa phase finale est grande. La somme donne ${UI.fmt(SIG[NS - 20], 2)} au lieu de 1, proche de la valeur théorique e^(−bD) = ${UI.fmt(theo(), 2)}.`,
+            `The dots stay scattered around zero. The further a spin has moved, the larger its final phase. The sum gives ${UI.fmt(SIG[NS - 20], 2)} instead of 1, close to the theoretical value e^(−bD) = ${UI.fmt(theo(), 2)}.`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  function redraw() {
+    cc.redraw(); cp.redraw(); cs.redraw(); story();
+    const k = Math.min(NS, Math.round(tt / DT));
+    UI.$("#ro").innerHTML = `b = ${UI.fmt(bval(), 0)} s/mm² · ` + t("signal à t = ", "signal at t = ") + `${UI.fmt(tt, 1)} ms : <b>${UI.fmt(SIG[k], 2)}</b>`;
+    btns.forEach((b, i) => b.classList.toggle("on", etape === i + 1));
+  }
+  simuler(); redraw();
+  window.__etat = (o, temps) => { anim.pause(); Object.assign(P, o); sD.set(P.D, true); sG.set(P.G, true); etape = 0; simuler(); tt = temps == null ? TMAX : temps; sT.set(tt, true); redraw(); };
+})();
+</script>
+</body>
+</html>

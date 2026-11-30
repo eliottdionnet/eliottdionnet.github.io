@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Fitting the signal: one exponential or kurtosis">Ajuster le signal : une exponentielle ou le kurtosis</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pa { height: 330px; } #pb { height: 140px; }
+  table.res { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  table.res th, table.res td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table.res th:first-child, table.res td:first-child { text-align: left; white-space: normal; }
+  table.res th { color: var(--ink2); font-weight: 600; }
+  table.res td b { color: var(--ink); }
+  table.res td.v, table.res th.v { text-align: left; white-space: normal; }
+  .ok { color: var(--t-mu); font-weight: 600; } .ko { color: var(--c-rouge); font-weight: 600; } .moy { color: var(--t-gr); font-weight: 600; }
+  .tw { overflow-x: auto; }
+  .hist { display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; vertical-align: middle; margin: 0 4px; }
+  .hist i { display: block; width: 6px; background: var(--ink2); opacity: .55; border-radius: 1px 1px 0 0; }
+</style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Situations:">Situations :</span></div>
+<div class="voxel" id="vox"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Measured signal and the models (log scale: a single exponential would be a straight line)">Signal mesuré et les modèles (échelle logarithmique : une seule exponentielle serait une droite)</h4>
+  <div class="controls" id="mod" style="margin:2px 0 4px"></div>
+  <div class="plot" id="pa"></div>
+</div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="Gap between the points and each model: an acceptable model stays in the grey band (± noise)">Écart entre les points et chaque modèle : un modèle admissible reste dans la bande grise (± le bruit)</h4>
+  <div class="plot" id="pb"></div>
+</div>
+<div class="legend" id="leg" style="margin-top:6px"></div>
+<div class="tw"><table class="res" id="tab"></table></div>
+<div id="note" style="font-size:12px;color:var(--ink2);margin:4px 0 0"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Vérité : des compartiments sans échange (éq. eq-r-somme), b en ms/µm² (= 10³ s/mm²)
+  //   S(b)/S₀ = Σ fᵢ e^{−b Dᵢ}
+  // Deux compartiments (f, D₁, D₂), ou, situation ⑤, dix compartiments de D = 0,1 à 1,9 µm²/ms,
+  // surtout lents avec une queue d'eau rapide (poids d'une loi gamma de forme 2). Leur D moyen
+  // (0,77) et leur K vrai (1,11) sont presque ceux de la situation ②, mais la répartition est
+  // asymétrique : le terme suivant du développement, en b³, n'est plus négligeable.
+  const P = { f: 0.6, D1: 1.2, D2: 0.2, snr: 50, bmax: 3000, graine: 8, multi: false };
+  const MULTI = { D: [0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5, 1.7, 1.9], f: [0.09, 0.16, 0.17, 0.16, 0.13, 0.10, 0.07, 0.05, 0.04, 0.03] };
+  const comps = () => (P.multi ? MULTI.D.map((d, i) => [MULTI.f[i], d]) : [[P.f, P.D1], [1 - P.f, P.D2]]);
+  const vrai = (b) => comps().reduce((s, [f, d]) => s + f * Math.exp(-b * d), 0);
+  const moyD = () => comps().reduce((s, [f, d]) => s + f * d, 0);
+  const kVrai = () => { const m = moyD(), m2 = comps().reduce((s, [f, d]) => s + f * d * d, 0); return 3 * (m2 - m * m) / (m * m); };   // éq. eq-r-k-compartiments
+  // Fonctions de Bessel modifiées I₀ et I₁ multipliées par e^{−x} (approximations d'Abramowitz et Stegun)
+  function i0e(x) {
+    if (x < 3.75) { const y = (x / 3.75) ** 2; return Math.exp(-x) * (1 + y * (3.5156229 + y * (3.0899424 + y * (1.2067492 + y * (0.2659732 + y * (0.0360768 + y * 0.0045813)))))); }
+    const y = 3.75 / x; return (0.39894228 + y * (0.01328592 + y * (0.00225319 + y * (-0.00157565 + y * (0.00916281 + y * (-0.02057706 + y * (0.02635537 + y * (-0.01647633 + y * 0.00392377)))))))) / Math.sqrt(x);
+  }
+  function i1e(x) {
+    if (x < 3.75) { const y = (x / 3.75) ** 2; return Math.exp(-x) * x * (0.5 + y * (0.87890594 + y * (0.51498869 + y * (0.15084934 + y * (0.02658733 + y * (0.00301532 + y * 0.00032411)))))); }
+    const y = 3.75 / x;
+    let a = 0.02282967 + y * (-0.02895312 + y * (0.01787654 - y * 0.00420059));
+    a = 0.39894228 + y * (-0.03988024 + y * (-0.00362018 + y * (0.00163801 + y * (-0.01031555 + y * a))));
+    return a / Math.sqrt(x);
+  }
+  // Valeur moyenne d'une image en module quand le vrai signal vaut ν et le bruit σ :
+  //   σ √(π/2) [(1 + 2z) I₀(z) + 2z I₁(z)] e^{−z},  z = ν²/(4σ²).  Vaut σ√(π/2) (le plancher) quand ν = 0, ≈ ν quand ν ≫ σ.
+  const mesure = (nu) => { const sg = 1 / P.snr, z = nu * nu / (4 * sg * sg); return z > 400 ? nu + sg * sg / (2 * nu) : sg * Math.sqrt(Math.PI / 2) * ((1 + 2 * z) * i0e(z) + 2 * z * i1e(z)); };
+  const bs = () => { const o = []; for (let b = 0; b <= P.bmax + 1; b += 250) o.push(b / 1000); return o; };
+  const COUL = { mes: "--t-gr", vrai: "--muted", adc: "--t-sb", dki: "--t-lcr", bi: "--c-rouge", data: "--ink" };
+  const c = (k) => UI.css(COUL[k]);
+
+  function rng(seed) {
+    let s = seed >>> 0;
+    const u = () => { s += 0x6D2B79F5; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; };
+    return () => { let x = 0; while (x === 0) x = u(); return Math.sqrt(-2 * Math.log(x)) * Math.cos(2 * Math.PI * u()); };
+  }
+  // Mesures : bruit gaussien d'écart-type σ = 1/SNR sur chaque voie, puis image en module comme en clinique (bruit de Rice)
+  function tirage(seed) {
+    const n = rng(seed * 104729 + 7), sg = 1 / P.snr;
+    return bs().map((b) => { const s = vrai(b), x = s + sg * n(), y = sg * n(); return { b, S: Math.hypot(x, y) }; });
+  }
+
+  // ------------------------------------------------------------ ajustements
+  // ADC clinique : droite ln S = c₀ − b·D sur b ≤ 1000 s/mm², pondérée par S² (var(ln S) ≈ σ²/S²)
+  function ajusteADC(pts) {
+    const q = pts.filter((p) => p.b <= 1.0001);
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const p of q) { const S = Math.max(p.S, 1e-3), w = S * S, y = Math.log(S); sw += w; sx += w * p.b; sy += w * y; sxx += w * p.b * p.b; sxy += w * p.b * y; }
+    const det = sw * sxx - sx * sx, pente = (sw * sxy - sx * sy) / det, c0 = (sy - pente * sx) / sw;
+    return { S0: Math.exp(c0), D: -pente, f: (b) => Math.exp(c0 + pente * b) };
+  }
+  // Kurtosis (éq. eq-r-kurtosis) : ln S = c₀ + c₁ b + c₂ b², pondéré par S², sur tous les b ;
+  //    D = −c₁,  K = 6 c₂ / c₁²
+  function ajusteDKI(pts) {
+    const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+    for (const p of pts) {
+      const S = Math.max(p.S, 1e-3), w = S * S, y = Math.log(S), x = [1, p.b, p.b * p.b];
+      for (let i = 0; i < 3; i++) { v[i] += w * x[i] * y; for (let j = 0; j < 3; j++) M[i][j] += w * x[i] * x[j]; }
+    }
+    const cc = resout3(M, v), D = -cc[1], K = 6 * cc[2] / (cc[1] * cc[1]);
+    return { D, K, f: (b) => Math.exp(cc[0] + cc[1] * b + cc[2] * b * b), bValide: K > 0 ? 3 / (D * K) : Infinity };
+  }
+  function resout3(A, y) {
+    const m = A.map((r, i) => [...r, y[i]]);
+    for (let i = 0; i < 3; i++) {
+      let p = i; for (let k = i + 1; k < 3; k++) if (Math.abs(m[k][i]) > Math.abs(m[p][i])) p = k;
+      [m[i], m[p]] = [m[p], m[i]];
+      for (let k = i + 1; k < 3; k++) { const r = m[k][i] / m[i][i]; for (let j = i; j < 4; j++) m[k][j] -= r * m[i][j]; }
+    }
+    const x = [0, 0, 0];
+    for (let i = 2; i >= 0; i--) { let s = m[i][3]; for (let j = i + 1; j < 3; j++) s -= m[i][j] * x[j]; x[i] = s / m[i][i]; }
+    return x;
+  }
+
+  // ---------------------------------------------------------- dispersion
+  let stats = null, minuterie = null;
+  function calculeStats() {
+    const acc = { adc: [], k: [], kd: [], f: [], d2: [] };
+    for (let k = 0; k < 80; k++) {
+      const pts = tirage(5000 + k);
+      acc.adc.push(ajusteADC(pts).D);
+      const d = ajusteDKI(pts); if (isFinite(d.K)) { acc.k.push(d.K); acc.kd.push(d.D); }
+    }
+    const ms = (v) => { const w = v.filter(isFinite); if (w.length < 5) return null; const m = w.reduce((s, x) => s + x, 0) / w.length; return { m, s: Math.sqrt(w.reduce((s, x) => s + (x - m) ** 2, 0) / (w.length - 1)) }; };
+    stats = { adc: ms(acc.adc), k: ms(acc.k), kd: ms(acc.kd) };
+    tableau(); recit();
+  }
+  function planifieStats() { stats = null; clearTimeout(minuterie); minuterie = setTimeout(calculeStats, 250); }
+
+  // ------------------------------------------------------------- contrôles
+  const sF = { set() {} };
+  const s1 = { set() {} };
+  const s2 = { set() {} };
+  const sS = UI.slider("#ctl", { label: t("SNR de l'image à b = 0", "SNR of the b = 0 image"), min: 10, max: 400, log: true, round: (v) => Math.round(v), value: P.snr, fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.snr = v; hors(); maj(); } });
+  const sB = UI.slider("#ctl", { label: t("b maximal de l'acquisition", "Maximum b of the acquisition"), min: 1000, max: 6000, step: 250, value: P.bmax, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.bmax = v; hors(); maj(); } });
+  UI.button("#ctl", t("Refaire la mesure", "Repeat the measurement"), () => { P.graine++; maj(false); });
+
+  const PRESETS = [
+    [t("① Un seul compartiment", "① A single compartment"), { multi: false, f: 1, D1: 0.8, D2: 0.2, snr: 50, bmax: 3000 }],
+    [t("② Deux compartiments", "② Two compartments"), { multi: false, f: 0.6, D1: 1.2, D2: 0.2, snr: 50, bmax: 3000 }],
+    // SNR élevé : l'écart de la parabole (≈ 2 σ à SNR 100) devient net, et seul le domaine de b est en cause
+    [t("③ b trop élevé", "③ b too high"), { multi: false, f: 0.6, D1: 1.2, D2: 0.2, snr: 200, bmax: 6000 }],
+    [t("④ SNR faible", "④ Low SNR"), { multi: false, f: 0.6, D1: 1.2, D2: 0.2, snr: 15, bmax: 3000 }],
+    [t("⑤ Plein de compartiments", "⑤ Many compartments"), { multi: true, snr: 50, bmax: 3000 }],
+  ];
+  // la situation choisie reste en surbrillance ; toucher un curseur la quitte
+  const BTN = PRESETS.map(([l, o]) => {
+    const b = UI.button("#pre", l, () => {
+      Object.assign(P, o); sF.set(P.f, true); s1.set(P.D1, true); s2.set(P.D2, true); sS.set(P.snr, true); sB.set(P.bmax, true);
+      BTN.forEach((x) => x.classList.toggle("on", x === b)); maj();
+    });
+    return b;
+  });
+  function hors() { BTN.forEach((x) => x.classList.remove("on")); }
+  BTN[1].classList.add("on");   // état initial = situation ②
+  // contenu du voxel, écrit en clair pour chaque situation
+  function voxel() {
+    const un = !P.multi && (P.f >= 0.999 || P.f <= 0.001);
+    if (P.multi) {
+      const hist = `<span class="hist" aria-hidden="true">${MULTI.f.map((f) => `<i style="height:${Math.round(f / 0.17 * 22)}px"></i>`).join("")}</span>`;
+      UI.$("#vox").innerHTML = t(`<b>Voxel simulé :</b> dix compartiments, de D = 0,1 ${hist} à 1,9 µm²/ms, D moyen et K vrai proches de ② · SNR ${UI.fmt(P.snr, 0)} · b jusqu'à ${UI.fmt(P.bmax, 0)} s/mm²`,
+        `<b>Simulated voxel:</b> ten compartments, from D = 0.1 ${hist} to 1.9 µm²/ms, mean D and true K close to those of ② · SNR ${UI.fmt(P.snr, 0)} · b up to ${UI.fmt(P.bmax, 0)} s/mm²`);
+      return;
+    }
+    UI.$("#vox").innerHTML = un
+      ? t(`<b>Voxel simulé :</b> un seul compartiment, D = ${UI.fmt(P.f >= 0.999 ? P.D1 : P.D2, 2)} µm²/ms (K = 0) · SNR ${UI.fmt(P.snr, 0)} · b jusqu'à ${UI.fmt(P.bmax, 0)} s/mm²`,
+          `<b>Simulated voxel:</b> a single compartment, D = ${UI.fmt(P.f >= 0.999 ? P.D1 : P.D2, 2)} µm²/ms (K = 0) · SNR ${UI.fmt(P.snr, 0)} · b up to ${UI.fmt(P.bmax, 0)} s/mm²`)
+      : t(`<b>Voxel simulé :</b> deux compartiments, ${UI.fmt(100 * P.f, 0)} % d'eau rapide (D = ${UI.fmt(P.D1, 1)}) et ${UI.fmt(100 * (1 - P.f), 0)} % d'eau lente (D = ${UI.fmt(P.D2, 1)} µm²/ms) · SNR ${UI.fmt(P.snr, 0)} · b jusqu'à ${UI.fmt(P.bmax, 0)} s/mm²`,
+          `<b>Simulated voxel:</b> two compartments, ${UI.fmt(100 * P.f, 0)}% fast water (D = ${UI.fmt(P.D1, 1)}) and ${UI.fmt(100 * (1 - P.f), 0)}% slow water (D = ${UI.fmt(P.D2, 1)} µm²/ms) · SNR ${UI.fmt(P.snr, 0)} · b up to ${UI.fmt(P.bmax, 0)} s/mm²`);
+  }
+
+  // ------------------------------------------------- modèles affichés
+  const VU = { adc: true, dki: true };
+  [["adc", t("une seule exponentielle, de pente l'ADC (b ≤ 1000)", "a single exponential, of slope the ADC (b ≤ 1000)")], ["dki", t("kurtosis (parabole)", "kurtosis (parabola)")]]
+    .forEach(([k, l]) => UI.check("#mod", { label: l, value: true, color: c(k), onChange: (v) => { VU[k] = v; ca.redraw(); cb.redraw(); } }));
+
+  // ---------------------------------------------------------------- tracés
+  let pts = [], fa = null, fk = null;
+  // Premier verdict, sur cette mesure : le modèle suit-il les points ? Écart quadratique moyen, en
+  // unités de bruit, entre les points et le modèle. Admissible s'il reste sous 2 : un modèle juste
+  // le dépasse environ une fois sur cent, une parabole hors de son domaine presque toujours.
+  const ecart = (fn) => { const sg = 1 / P.snr; let s = 0; for (const p of pts) { const z = UI.clamp((p.S - fn(p.b)) / sg, -4, 4); s += z * z; } return s / pts.length; };
+  const suit = (fn) => ecart(fn) < 2;
+  const ca = UI.canvas("#pa", (ctx, w, h) => {
+    const bmx = P.bmax / 1000;
+    pa.x = { min: 0, max: P.bmax, label: "b (s/mm²)" };
+    const bas = Math.min(...pts.map((p) => p.S), vrai(bmx), Math.sqrt(Math.PI / 2) / P.snr);
+    const ymin = Math.max(0.004, bas * 0.6);
+    pa.y = { min: ymin, max: 1.3, log: true, ticks: [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1].filter((v) => v >= ymin), fmt: (v) => UI.fmt(v, v < 0.01 ? 3 : v < 0.1 ? 2 : 1), label: "S / S₀" };
+    pa.frame(ctx, w, h);
+    if (VU.adc) { pa.area([0, 1000], [pa.y.min, pa.y.min], [pa.y.max, pa.y.max], c("adc"), 0.07); pa.label(0, pa.y.min, t("zone de l'ADC clinique", "clinical ADC zone"), { dx: 5, dy: -10, align: "left", size: 10.5, color: c("adc") }); }
+    pa.hline(Math.sqrt(Math.PI / 2) / P.snr, { color: c("mes"), dash: [1, 3], width: 1.2 });
+    pa.label(P.bmax * 0.3, Math.sqrt(Math.PI / 2) / P.snr, t("plancher du bruit", "noise floor"), { dx: 0, dy: -8, align: "left", size: 10.5, color: c("mes") });
+    const sur = (fn) => (b) => fn(b / 1000);
+    const kOk = (b) => (b / 1000 <= Math.min(fk.bValide, bmx * 1.02) ? fk.f(b / 1000) : NaN);
+    pa.func(sur((b) => mesure(vrai(b))), { color: c("mes"), width: 2, dash: [1, 3] });
+    pa.func(sur(vrai), { color: c("vrai"), width: 1.6, dash: [5, 4] });
+    if (VU.adc) pa.func(sur(fa.f), { color: c("adc"), width: 2.8, dash: [9, 5] });
+    if (VU.dki) {
+      pa.func(kOk, { color: c("dki"), width: 3, dash: [3, 3] });
+      // au-delà de b = 3/(DK), la parabole remonte : on la prolonge en trait fin pour montrer qu'elle quitte les points
+      if (fk.bValide < bmx) pa.func((b) => (b / 1000 >= fk.bValide ? fk.f(b / 1000) : NaN), { color: c("dki"), width: 1.4, dash: [2, 4], alpha: 0.8 });
+    }
+    const fins = [{ name: t("vrai", "true"), f: sur(vrai), color: c("vrai") }, { name: t("mesuré", "measured"), f: sur((b) => mesure(vrai(b))), color: c("mes") }];
+    if (VU.adc) fins.push({ name: t("1 exp.", "1 exp."), f: sur(fa.f), color: c("adc") });
+    if (VU.dki) fins.push({ name: "K", f: (b) => { const v = kOk(b); return isFinite(v) ? v : fk.f(Math.min(fk.bValide, bmx)); }, color: c("dki") });
+    pa.endLabels(fins, P.bmax);
+    const sg = 1 / P.snr;
+    ctx.strokeStyle = c("data"); ctx.lineWidth = 1.2; ctx.globalAlpha = 0.5;
+    for (const p of pts) { const x = pa.X(p.b * 1000), y0 = pa.Y(Math.max(p.S - sg, pa.y.min)), y1 = pa.Y(Math.min(p.S + sg, pa.y.max)); ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    pts.forEach((p) => pa.dot(p.b * 1000, Math.max(p.S, pa.y.min), { color: c("data"), r: 3.6 }));
+  });
+  const pa = new UI.Plot(ca, { x: { min: 0, max: 3000 }, y: { min: 0.004, max: 1.3, log: true }, pad: { l: 50, r: 58, t: 10, b: 36 } });
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const sg = 1 / P.snr, L = 118, R = w - 12;
+    const rows = [["adc", t("1 exponentielle", "1 exponential"), fa.f], ["dki", t("kurtosis", "kurtosis"), fk.f]].filter(([k]) => VU[k]);
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(0, 0, w, h);
+    if (!rows.length) return;
+    const hb = (h - 24) / rows.length, X = (b) => L + b / P.bmax * (R - L);
+    rows.forEach(([k, nom, fn], r) => {
+      const y0 = 4 + r * hb, yc = y0 + hb / 2, sc = (hb / 2 - 4) / 4;   // ±4 σ sur la demi-bande
+      ctx.fillStyle = UI.css("--grid"); ctx.globalAlpha = 0.6; ctx.fillRect(L, yc - sc, R - L, 2 * sc); ctx.globalAlpha = 1;
+      ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(L, yc); ctx.lineTo(R, yc); ctx.stroke();
+      UI.text(ctx, nom, L - 8, yc - 7, { align: "right", size: 11.5, color: c(k), weight: "600" });
+      ctx.strokeStyle = c(k); ctx.lineWidth = 1.2; ctx.globalAlpha = 0.5; ctx.beginPath();
+      pts.forEach((p, i) => { const z = UI.clamp((p.S - fn(p.b)) / sg, -4, 4); const x = X(p.b * 1000), y = yc - z * sc; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.stroke(); ctx.globalAlpha = 1;
+      pts.forEach((p) => { const z = UI.clamp((p.S - fn(p.b)) / sg, -4, 4); ctx.fillStyle = c(k); ctx.beginPath(); ctx.arc(X(p.b * 1000), yc - z * sc, 3.2, 0, 2 * Math.PI); ctx.fill(); });
+      const ok = suit(fn);
+      UI.text(ctx, ok ? t("✓ admissible", "✓ acceptable") : t("✗ incorrect", "✗ incorrect"), L - 8, yc + 8, { align: "right", size: 10.5, color: ok ? UI.css("--t-mu") : UI.css("--c-rouge"), weight: "600" });
+    });
+    [0, 1000, 2000, 3000, 4000, 5000, 6000].filter((b) => b <= P.bmax).forEach((b) => UI.text(ctx, UI.fmt(b, 0), X(b), h - 10, { align: "center", size: 10.5, color: UI.css("--muted") }));
+    UI.text(ctx, "b (s/mm²)", L - 8, h - 10, { align: "right", size: 10.5, color: UI.css("--ink2") });
+  });
+
+  function legende() {
+    const sw = (k, op) => `<span class="sw" style="background:${c(k)}${op ? ";opacity:.65" : ""}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("data")}${t("points : mesures (± le bruit σ)", "dots: measurements (± noise σ)")}</span><span>${sw("vrai", 1)}${t("tirets gris : signal vrai", "grey dashes: true signal")}</span><span>${sw("mes")}${t("pointillés jaunes : ce que la machine mesure en moyenne (il ne descend pas sous le plancher du bruit)", "yellow dots: what the scanner measures on average (it does not go below the noise floor)")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  const f1 = (v, d) => (isFinite(v) ? UI.fmt(v, d) : "—");
+  const pc = (v) => (isFinite(v) ? UI.fmt(100 * v, 0) + (UI.lang === "en" ? "%" : " %") : "—");
+  // Second verdict, sur 80 mesures répétées, paramètre par paramètre : la valeur est-elle juste
+  // (proche de la vérité en moyenne) et précise (peu dispersée) ? Un écart à la vérité ne compte
+  // comme biais que s'il dépasse la dispersion : sinon la valeur est simplement trop incertaine.
+  const OK = (x) => `<span class="ok">${x}</span>`, KO = (x) => `<span class="ko">${x}</span>`, MOY = (x) => `<span class="moy">${x}</span>`;
+  function verdict(x, vrai, tolBiais, tolDisp, nom, aff) {
+    if (!x) return nom + " —";
+    const biais = x.m - vrai, val = ` ${aff(x.m)} ± ${aff(x.s)}`;
+    if (Math.abs(biais) > tolBiais && Math.abs(biais) > x.s) return KO(t(`✗ ${nom} faux`, `✗ ${nom} wrong`)) + val;
+    if (x.s > tolDisp) return MOY(t(`~ ${nom} dispersé`, `~ ${nom} scattered`)) + val;
+    return OK(t(`✓ ${nom} juste`, `✓ ${nom} right`)) + val;
+  }
+  function valeurs() {
+    if (!stats) return { adc: "…", dki: "…" };
+    const Dm = moyD(), Kv = kVrai(), r = {}, d2 = (v) => UI.fmt(v, 2);
+    // D comparé à la moyenne vraie des D (tolérance 5 %, dispersion 10 %), K à 3 Var(D)/⟨D⟩²
+    r.adc = verdict(stats.adc, Dm, 0.05 * Dm, 0.1 * Dm, "D", d2);
+    r.dki = verdict(stats.kd, Dm, 0.05 * Dm, 0.1 * Dm, "D", d2) + "<br>" + verdict(stats.k, Kv, 0.2, 0.25, "K", d2);
+    return r;
+  }
+  function tableau() {
+    const V = valeurs();
+    const S = (fn) => (suit(fn) ? OK(t("✓ admissible", "✓ acceptable")) : KO(t("✗ incorrect", "✗ incorrect")));
+    const L = (k, nom, ici, s, v) => `<tr><td><span class="sw" style="background:${c(k)}"></span> ${nom}</td><td class="v">${ici}</td><td class="v">${s}</td><td class="v">${v}</td></tr>`;
+    UI.$("#tab").innerHTML =
+      `<tr><th></th><th class="v">${t("Cette mesure", "This measurement")}</th><th class="v">${t("Suit les points ?", "Follows the points?")}</th><th class="v">${t("Ses valeurs, sur 80 mesures", "Its values, over 80 measurements")}</th></tr>` +
+      L("vrai", t("Valeur vraie", "True value"), `<b>D ${UI.fmt(moyD(), 2)} · K ${UI.fmt(kVrai(), 2)}</b>`, "", "") +
+      L("adc", t("Une exponentielle (ADC)", "One exponential (ADC)"), `D ${f1(fa.D, 2)}`, S(fa.f), V.adc) +
+      L("dki", t("Kurtosis", "Kurtosis"), `D ${f1(fk.D, 2)} · K ${f1(fk.K, 2)}`, S(fk.f), V.dki);
+    UI.$("#note").innerHTML = t("Admissible veut seulement dire que le modèle suit les points de cette mesure. Ses valeurs peuvent pourtant être fausses, ou changer beaucoup d'une mesure à l'autre, comme le montre la dernière colonne.",
+      "Acceptable only means that the model follows the points of this measurement. Its values can still be wrong, or change a lot from one measurement to the next, as the last column shows.");
+  }
+
+
+  function recit() {
+    const un = !P.multi && (P.f >= 0.999 || P.f <= 0.001 || Math.abs(P.D1 - P.D2) < 0.05);
+    const bv = kVrai() > 0 ? 3 / (moyD() * kVrai()) : Infinity;
+    let step, txt;
+    if (P.bmax <= 1500) {
+      // b trop faible : la courbure, donc K, se perd dans le bruit
+      const sk = stats && stats.k ? UI.fmt(stats.k.s, 1) : "…", bD = UI.fmt(P.bmax / 1000 * moyD(), 1);
+      step = t("b trop faible pour K", "b too low for K");
+      txt = t(`Avec b jusqu'à ${UI.fmt(P.bmax, 0)} s/mm² seulement, bD ne dépasse pas ${bD}. La courbe a à peine le temps de se courber, donc les deux modèles suivent les points. Mais la courbure, celle que mesure K, se perd dans le bruit. L'ADC d'une seule exponentielle reste bien mesuré. Le kurtosis, qui doit estimer en plus cette courbure, devient imprécis, un peu sur D et surtout sur K, qui change de ± ${sk} d'une mesure à l'autre (dernière colonne). K n'est pas faux, il est indéterminé. C'est pourquoi on mesure le kurtosis avec des b allant jusqu'à 2000 ou 3000 s/mm².`,
+              `With b only up to ${UI.fmt(P.bmax, 0)} s/mm², bD does not exceed ${bD}. The curve barely has time to bend, so both models follow the points. But the curvature, which K measures, gets lost in the noise. The single-exponential ADC stays well measured. Kurtosis, which must also estimate this curvature, becomes imprecise, a little on D and above all on K, which changes by ± ${sk} from one measurement to the next (last column). K is not wrong, it is undetermined. That is why kurtosis is measured with b values up to 2000 or 3000 s/mm².`);
+    } else if (un) {
+      step = t("Un seul compartiment", "A single compartment");
+      txt = t("Le signal est une vraie exponentielle. Les deux modèles suivent les points, et leurs valeurs sont justes. Le kurtosis trouve K proche de 0, la valeur d'une gaussienne, et le même D que l'ADC. Quand il n'y a qu'une sorte d'eau, le kurtosis se réduit à l'ADC.",
+              "The signal is a true exponential. Both models follow the points, and their values are right. Kurtosis finds K close to 0, the value for a Gaussian, and the same D as the ADC. When there is only one kind of water, kurtosis reduces to the ADC.");
+    } else if (P.bmax / 1000 > bv * 0.9) {
+      step = t("Au-delà du kurtosis", "Beyond kurtosis");
+      // le verdict de la mesure affichée peut être « admissible » si le bruit masque l'écart
+      const okK = suit(fk.f);
+      const bas = okK ? t("En bas, ses écarts restent pourtant dans la bande grise, car le bruit les masque, et le modèle reste admissible. Ses valeurs sont fausses quand même.", "At the bottom, its gaps still stay inside the grey band, because the noise hides them, and the model stays acceptable. Its values are wrong all the same.")
+        : t("En bas, ses écarts forment une vague bien plus large que le bruit, et le modèle est incorrect.", "At the bottom, its gaps form a wave much wider than the noise, and the model is incorrect.");
+      txt = t(`Le kurtosis n'est qu'un développement limité, valable tant que bD reste de l'ordre de 1. Ici b monte jusqu'à ${UI.fmt(P.bmax, 0)} s/mm², au-delà de la limite 3/(DK) ≈ ${UI.fmt(1000 * bv, 0)} s/mm². En haut, la parabole bleue semble encore passer près des points. ${bas} Le K ajusté vaut ${f1(fk.K, 2)} au lieu de ${UI.fmt(kVrai(), 2)}, une erreur qui ne vient pas du bruit mais de la forme de la parabole. Pour mesurer le kurtosis, il faut donc garder des b modérés.`,
+              `Kurtosis is only a truncated expansion, valid while bD stays of order 1. Here b goes up to ${UI.fmt(P.bmax, 0)} s/mm², beyond the limit 3/(DK) ≈ ${UI.fmt(1000 * bv, 0)} s/mm². At the top, the blue parabola still seems to pass close to the points. ${bas} The fitted K is ${f1(fk.K, 2)} instead of ${UI.fmt(kVrai(), 2)}, an error that comes not from the noise but from the shape of the parabola. To measure kurtosis, b must therefore stay moderate.`);
+    } else if (P.snr < 25) {
+      step = t("Admissible mais imprécis", "Acceptable but imprecise");
+      const sk = stats && stats.k ? UI.fmt(stats.k.s, 2) : "…";
+      txt = t(`À faible SNR, le bruit est si grand qu'une courbe un peu fausse reste dans la bande grise. Le kurtosis reste donc admissible, mais ses valeurs changent beaucoup d'une mesure à l'autre (dernière colonne), et K varie de ± ${sk}. Il suit les points sans pouvoir dire précisément combien la courbe se courbe. Essayez « Refaire la mesure ».`,
+              `At low SNR, the noise is so large that a slightly wrong curve stays inside the grey band. Kurtosis therefore stays acceptable, but its values change a lot from one measurement to the next (last column), and K varies by ± ${sk}. It follows the points without being able to say precisely how much the curve bends. Try "Repeat the measurement".`);
+    } else if (P.multi) {
+      const kk = stats && stats.k ? `${UI.fmt(stats.k.m, 2)} ± ${UI.fmt(stats.k.s, 2)}` : "…";
+      step = t("Plein de compartiments", "Many compartments");
+      txt = t(`Dix compartiments au lieu de deux, avec presque le même D moyen et le même K vrai que dans ②. Le kurtosis ne suppose rien sur leur nombre. Il suit toujours les points, et D reste juste. Mais sur 80 mesures, K vaut ${kk} au lieu de ${UI.fmt(kVrai(), 2)}. La parabole ne retient que la moyenne et la variance des D. Ici, la queue d'eau rapide rend la répartition asymétrique, et le signal descend plus vite que la parabole aux grands b, ce que l'ajustement compense en baissant K. Ce K apparent dépend des b utilisés, et deux K ne se comparent qu'avec les mêmes b.`,
+              `Ten compartments instead of two, with almost the same mean D and the same true K as in ②. Kurtosis assumes nothing about their number. It still follows the points, and D stays right. But over 80 measurements, K is ${kk} instead of ${UI.fmt(kVrai(), 2)}. The parabola keeps only the mean and the variance of D. Here the tail of fast water makes the distribution asymmetric, and the signal falls faster than the parabola at large b, which the fit offsets by lowering K. This apparent K depends on the b values used, and two K values can only be compared with the same b values.`);
+    } else {
+      step = t("Deux modèles", "Two models");
+      txt = t("Le modèle à une seule exponentielle, dont la pente est l'ADC, est ajusté sur b ≤ 1000 comme en clinique. Il sous-estime la moyenne vraie des D et ne suit plus la courbe au-delà. Ses écarts orange grandissent, et il est incorrect. Le kurtosis capte la courbure avec un seul paramètre de plus, K, proche de 3 Var(D)/⟨D⟩². Il suit les points, et ses valeurs sont justes.",
+              "The single-exponential model, whose slope is the ADC, is fitted on b ≤ 1000 as in the clinic. It underestimates the true mean of D and no longer follows the curve beyond. Its orange gaps grow, and it is incorrect. Kurtosis captures the curvature with a single extra parameter, K, close to 3 Var(D)/⟨D⟩². It follows the points, and its values are right.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+
+  function maj(stat = true) {
+    pts = tirage(P.graine);
+    fa = ajusteADC(pts); fk = ajusteDKI(pts);
+    ca.redraw(); cb.redraw(); legende(); recit(); voxel();
+    if (stat) planifieStats();
+    tableau();
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sF.set(P.f, true); s1.set(P.D1, true); s2.set(P.D2, true); sS.set(P.snr, true); sB.set(P.bmax, true); maj(); };
+})();
+</script>
+</body>
+</html>

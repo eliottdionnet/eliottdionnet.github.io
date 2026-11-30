@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Design a sequence to see thin axons">Concevoir une séquence pour voir des axones fins</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 270px; } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div class="defi-q" id="enonce"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Smallest measurable diameter as a function of the lobe duration">Plus petit diamètre mesurable selon la durée des lobes</h4>
+  <div class="plot" id="pf"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div id="q1"></div>
+<div id="q2"></div>
+<div id="q3"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Limite de résolution (éq. eq-r-dmin) : d_min = (768/7 · σ̄ D₀ / (γ²G²δ))^{1/4}.
+  // Allonger δ allonge le temps d'écho TE = 2δ + 20 ms, et le signal décroît en e^{−TE/T₂} :
+  //   SNR = SNR₀ e^{−TE/T₂}, σ̄ = 2/SNR (plus petite baisse détectable : deux fois le bruit).
+  // d_min⁴ ∝ e^{2δ/T₂}/δ est minimal pour δ = T₂/2.
+  const D0 = 2, T2 = 70, SNR0 = 150, TE0 = 20;
+  const snr = (d) => SNR0 * Math.exp(-(2 * d + TE0) / T2);
+  const dmin = (G, d) => Math.pow((768 / 7) * (2 / snr(d)) * D0 / (RES.g(G) ** 2 * d), 0.25);
+  const DOPT = T2 / 2;
+  const P = { G: 80, d: 15, graine: +(UI.param("graine") || 1) };
+  let cible;
+  const gMin = (dc) => { const s = 2 / snr(DOPT), g = Math.sqrt((768 / 7) * s * D0 / (DOPT * dc ** 4)); return g / (RES.GAMMA * 1e-6); };
+
+  function nouveau() {
+    cible = [3.0, 3.5, 4.0][(P.graine - 1) % 3];
+    UI.$("#enonce").innerHTML = t(`On veut distinguer des axones de <b>${UI.fmt(cible, 1)} µm</b> de diamètre d'axones de diamètre nul. Le signal vaut un SNR de ${SNR0} à TE = 0 et décroît avec T₂ = ${T2} ms ; le temps d'écho est TE = 2δ + ${TE0} ms. Une baisse de signal n'est détectable que si elle dépasse deux fois le bruit. Réglez G et δ.`,
+      `We want to tell axons <b>${UI.fmt(cible, 1)} µm</b> in diameter from zero-diameter axons. The signal has an SNR of ${SNR0} at TE = 0 and decays with T₂ = ${T2} ms; the echo time is TE = 2δ + ${TE0} ms. A signal drop is only detectable if it exceeds twice the noise. Set G and δ.`);
+    if (q3) q3.reset();
+    maj();
+  }
+
+  UI.slider("#ctl", { label: t("Amplitude du gradient G", "Gradient amplitude G"), min: 40, max: 300, step: 5, value: P.G, unit: "mT/m", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.G = v; maj(); } });
+  UI.slider("#ctl", { label: t("Durée des lobes δ", "Lobe duration δ"), min: 2, max: 80, step: 0.5, value: P.d, unit: "ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.d = v; maj(); } });
+  UI.button("#ctl", t("Autre axone cible", "Another target axon"), () => { P.graine++; nouveau(); });
+
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    pl.x = { min: 2, max: 80, label: t("durée des lobes δ (ms)", "lobe duration δ (ms)") };
+    // axe vertical adapté, pour que le creux de la courbe reste visible
+    const lo = Math.floor(0.85 * Math.min(cible, dmin(P.G, DOPT), dmin(300, DOPT))), hi = Math.ceil(1.1 * Math.max(dmin(P.G, 2), cible + 1));
+    pl.y = { min: lo, max: hi, label: "d_min (µm)" };
+    pl.frame(ctx, w, h);
+    pl.area([2, 80], [lo, lo], [cible, cible], UI.css("--t-mu"), 0.1);
+    pl.hline(cible, { color: UI.css("--t-mu"), width: 1.6, label: t(`axone cible : ${UI.fmt(cible, 1)} µm`, `target axon: ${UI.fmt(cible, 1)} µm`), labelDy: 14 });
+    pl.func((d) => dmin(300, d), { color: UI.css("--muted"), width: 1.2, dash: [4, 4] });
+    pl.func((d) => dmin(P.G, d), { color: UI.css("--c-violet"), width: 2.6, n: 300 });
+    const v = dmin(P.G, P.d);
+    pl.dot(P.d, Math.min(v, hi - 0.05), { color: v <= cible ? UI.css("--t-mu") : UI.css("--c-rouge"), r: 6 });
+  });
+  const pl = new UI.Plot(cf, { x: { min: 2, max: 80 }, y: { min: 0, max: 12 }, pad: { l: 44, r: 12, t: 10, b: 36 } });
+  function legende() {
+    const sw = (v) => `<span class="sw" style="background:${UI.css(v)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("--c-violet")}${t("d_min avec votre G", "d_min with your G")}</span><span>${sw("--muted")}${t("d_min à 300 mT/m", "d_min at 300 mT/m")}</span><span>${sw("--t-mu")}${t("zone où l'axone cible est visible", "zone where the target axon is visible")}</span>`;
+  }
+  UI.onTheme(legende);
+  function maj() {
+    const v = dmin(P.G, P.d), te = 2 * P.d + TE0;
+    UI.$("#ro").innerHTML = t(`TE = ${UI.fmt(te, 0)} ms · SNR = ${UI.fmt(snr(P.d), 0)} · plus petite baisse détectable σ̄ = ${UI.fmt(200 / snr(P.d), 1)} % · <b>d_min = ${UI.fmt(v, 2)} µm</b> → ${v <= cible ? t("<b>l'axone cible est visible</b>", "<b>the target axon is visible</b>") : t("l'axone cible reste invisible", "the target axon stays invisible")}`,
+                              `TE = ${UI.fmt(te, 0)} ms · SNR = ${UI.fmt(snr(P.d), 0)} · smallest detectable drop σ̄ = ${UI.fmt(200 / snr(P.d), 1)}% · <b>d_min = ${UI.fmt(v, 2)} µm</b> → ${v <= cible ? "<b>the target axon is visible</b>" : "the target axon stays invisible"}`);
+    cf.redraw(); legende(); etapes();
+  }
+
+  DEFI.choix("#q1", {
+    question: t("<b>① Prédisez.</b> Pour réduire d_min, vaut-il mieux doubler G ou doubler δ ?", "<b>① Predict.</b> To reduce d_min, is it better to double G or to double δ?"),
+    options: [["G", t("doubler G", "double G")], ["d", t("doubler δ", "double δ")], ["pareil", t("c'est pareil", "it is the same")]],
+    bonne: "G",
+    explication: (v, ok) => ok ? t("Oui. d_min varie comme G^(−1/2) mais seulement comme δ^(−1/4) ; en plus, allonger δ allonge TE et fait perdre du signal. Vérifiez sur la figure.", "Yes. d_min varies as G^(−1/2) but only as δ^(−1/4); moreover, lengthening δ lengthens TE and loses signal. Check it on the figure.")
+                               : t("Regardez la formule : d_min ∝ (1/(G²δ))^(1/4). Doubler G divise d_min par √2 ≈ 1,41 ; doubler δ ne le divise au mieux que par 2^(1/4) ≈ 1,19, et moins encore à cause de la perte de signal. Vérifiez sur la figure.", "Look at the formula: d_min ∝ (1/(G²δ))^(1/4). Doubling G divides d_min by √2 ≈ 1.41; doubling δ divides it at best by 2^(1/4) ≈ 1.19, and even less because of the signal loss. Check it on the figure."),
+    onChoix: () => etapes(),
+  });
+  DEFI.reponse("#q2", { label: t("<b>② À G fixé, quel δ donne le plus petit d_min ?</b>", "<b>② At fixed G, which δ gives the smallest d_min?</b>"), unit: "ms", verifier: (v) => {
+    const e = Math.abs(v - DOPT);
+    return e <= 4 ? { ok: true, msg: t(`Oui, δ = T₂/2 = ${DOPT} ms, quel que soit G. Au-delà, ce que l'on gagne en pondération (∝ δ) est perdu en signal (∝ e^(−2δ/T₂)). Minimiser e^(2δ/T₂)/δ donne 2/T₂ = 1/δ.`, `Yes, δ = T₂/2 = ${DOPT} ms, whatever G. Beyond that, what is gained in weighting (∝ δ) is lost in signal (∝ e^(−2δ/T₂)). Minimising e^(2δ/T₂)/δ gives 2/T₂ = 1/δ.`) }
+                 : { ok: false, msg: t("Cherchez le creux de la courbe violette. Pourquoi la courbe remonte-t-elle à droite ? Regardez le SNR affiché quand δ augmente.", "Look for the dip of the purple curve. Why does the curve rise again on the right? Watch the SNR shown as δ increases.") };
+  }, onVerifie: () => etapes() });
+  const q3 = DEFI.reponse("#q3", { label: t("<b>③ Avec ce meilleur δ, quel gradient minimal faut-il pour voir l'axone cible ?</b>", "<b>③ With this best δ, what minimum gradient is needed to see the target axon?</b>"), unit: "mT/m", verifier: (v) => {
+    const g = gMin(cible), e = DEFI.ecart(v, g);
+    return e <= 10 ? { ok: true, msg: t(`Oui, environ ${UI.fmt(g, 0)} mT/m. Une machine clinique (40 à 80 mT/m) en est loin : il faut des gradients de recherche. Et pour des axones de 1 µm, il faudrait ${UI.fmt(g * cible * cible, 0)} mT/m.`, `Yes, about ${UI.fmt(g, 0)} mT/m. A clinical scanner (40 to 80 mT/m) is far from it: research gradients are needed. And for 1 µm axons, ${UI.fmt(g * cible * cible, 0)} mT/m would be needed.`) }
+                   : { ok: false, msg: t(`Écart de ${e} %. Placez δ au meilleur réglage, puis augmentez G jusqu'à ce que le point devienne vert (d_min = ${UI.fmt(cible, 1)} µm).`, `${e}% off. Put δ at its best value, then increase G until the dot turns green (d_min = ${UI.fmt(cible, 1)} µm).`) };
+  }, onVerifie: () => etapes() });
+  DEFI.solution("#sol", () => t(`① Doubler G : d_min ∝ G^(−1/2) δ^(−1/4). ② δ = T₂/2 = ${DOPT} ms : la courbe a un minimum, parce que la pondération croît comme δ mais le signal décroît comme e^(−2δ/T₂). ③ À δ = ${DOPT} ms, le SNR vaut ${UI.fmt(snr(DOPT), 0)} et σ̄ = ${UI.fmt(200 / snr(DOPT), 1)} % ; il faut G ≈ ${UI.fmt(gMin(cible), 0)} mT/m pour d_min = ${UI.fmt(cible, 1)} µm. Comme d_min ∝ G^(−1/2), diviser le diamètre visible par 2 demande un gradient 4 fois plus fort : c'est pourquoi la plupart des axones du cerveau (0,2 à 2 µm) restent hors d'atteinte.`,
+    `① Double G: d_min ∝ G^(−1/2) δ^(−1/4). ② δ = T₂/2 = ${DOPT} ms: the curve has a minimum, because the weighting grows as δ but the signal decays as e^(−2δ/T₂). ③ At δ = ${DOPT} ms, the SNR is ${UI.fmt(snr(DOPT), 0)} and σ̄ = ${UI.fmt(200 / snr(DOPT), 1)}%; G ≈ ${UI.fmt(gMin(cible), 0)} mT/m is needed for d_min = ${UI.fmt(cible, 1)} µm. Since d_min ∝ G^(−1/2), halving the visible diameter requires a gradient 4 times stronger: this is why most brain axons (0.2 to 2 µm) stay out of reach.`));
+
+  function etapes() {
+    const e = [t("① Prédire", "① Predict"), t("② Trouver le meilleur δ", "② Find the best δ"), t("③ Trouver le G minimal", "③ Find the minimum G")];
+    const ok = [...document.querySelectorAll(".defi-fb.ok")].length;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === Math.min(ok, 2) ? "on" : ""}">${x}</span>`).join("");
+  }
+  nouveau();
+  window.__etat = (o) => { Object.assign(P, o); maj(); };
+})();
+</script>
+</body>
+</html>

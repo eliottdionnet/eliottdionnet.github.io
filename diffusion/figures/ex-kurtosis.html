@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="What kurtosis measures">Ce que mesure le kurtosis</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> .ph { height: 170px; } #pm { height: 220px; } .card .defi-bloc { margin-top: 4px; } </style>
+</head>
+<body>
+<div class="defi-q" data-en="<b>① Three displacement distributions, all with the same variance.</b> The dashed curve is the Gaussian with that variance. Give each one its kurtosis.">
+  <b>① Trois répartitions des déplacements, toutes de même variance.</b> La courbe en tirets est la gaussienne de même variance. Attribuez à chacune son kurtosis.</div>
+<div class="controls" id="ctl"></div>
+<div class="grid3" id="trois"></div>
+<div class="defi-fb" id="fb1"></div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="② Build a two-compartment voxel with ⟨D⟩ = 0.80 µm²/ms and K = 1.0">② Construisez un voxel à deux compartiments avec ⟨D⟩ = 0,80 µm²/ms et K = 1,0</h4>
+  <div class="controls" id="ctl2"></div>
+  <div class="plot" id="pm"></div>
+  <div class="readout" id="ro2"></div>
+  <div class="defi-fb" id="fb2"></div>
+</div>
+<div id="q3"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Répartitions de variance 1 (unités arbitraires) :
+  //  gauss : eau libre, K = 0 ;  mélange : 70 % à D = 0,5 et 30 % à D = 2,0 (K = 3 Var(D)/⟨D⟩² = 1,57) ;
+  //  triangle : différence de deux positions uniformes (pore fermé aux temps longs), K = −0,6.
+  const g = (x, s2) => Math.exp(-x * x / (2 * s2)) / Math.sqrt(2 * Math.PI * s2);
+  const MEL = (() => { const f = 0.7, d1 = 0.5, d2 = 2.0, m = f * d1 + (1 - f) * d2; return { f, s1: d1 / m, s2: d2 / m }; })();  // variances relatives, moyenne 1
+  const TRI = Math.sqrt(6);   // demi-largeur du triangle de variance 1 : a²/6 = 1
+  const DIST = {
+    gauss: { f: (x) => g(x, 1), K: 0 },
+    melange: { f: (x) => MEL.f * g(x, MEL.s1) + (1 - MEL.f) * g(x, MEL.s2), K: 1.6 },
+    triangle: { f: (x) => (Math.abs(x) < TRI ? (TRI - Math.abs(x)) / (TRI * TRI) : 0), K: -0.6 },
+  };
+  const ordre = ["melange", "triangle", "gauss"];   // ordre d'affichage (A, B, C)
+  const P = { log: false };
+  const choix = {};
+
+  UI.seg("#ctl", { label: t("Échelle verticale", "Vertical scale"), value: "lin", options: [["lin", t("linéaire", "linear")], ["log", t("logarithmique (queues)", "logarithmic (tails)")]],
+    onChange: (v) => { P.log = v === "log"; plots.forEach((p) => p.c.redraw()); } });
+
+  const plots = ordre.map((cle, i) => {
+    const card = UI.el("div", { class: "card" }, [UI.el("h4", { html: t("Répartition ", "Distribution ") + "ABC"[i] }), UI.el("div", { class: "plot ph" })]);
+    UI.$("#trois").appendChild(card);
+    const c = UI.canvas(card.querySelector(".plot"), (ctx, w, h) => {
+      pl.x = { min: -4.5, max: 4.5, ticks: [-4, -2, 0, 2, 4], label: t("déplacement / écart-type", "displacement / std") };
+      pl.y = P.log ? { min: 1e-4, max: 1, log: true } : { min: 0, max: 0.75, ticks: [0, 0.25, 0.5, 0.75] };
+      pl.frame(ctx, w, h);
+      pl.func((x) => DIST.gauss.f(x), { color: UI.css("--muted"), width: 1.4, dash: [5, 4], n: 300 });
+      pl.func((x) => { const v = DIST[cle].f(x); return P.log && v <= 0 ? NaN : v; }, { color: UI.css("--c-violet"), width: 2.4, n: 600 });
+    });
+    const pl = new UI.Plot(c, { x: { min: -4.5, max: 4.5 }, y: { min: 0, max: 0.75 }, pad: { l: 40, r: 8, t: 8, b: 34 } });
+    DEFI.choix(card, { options: [[-0.6, "K = −0,6".replace(",", UI.lang === "en" ? "." : ",")], [0, "K = 0"], [1.6, "K = +1,6".replace(",", UI.lang === "en" ? "." : ",")]],
+      onChoix: (v) => { choix[cle] = v; bilan(); } });
+    return { c, cle };
+  });
+  function bilan() {
+    const fb = UI.$("#fb1");
+    if (Object.keys(choix).length < 3) { fb.className = "defi-fb"; fb.innerHTML = ""; return; }
+    const faux = ordre.filter((k) => choix[k] !== DIST[k].K);
+    fb.className = "defi-fb " + (faux.length ? "ko" : "ok");
+    fb.innerHTML = faux.length
+      ? t(`✗ ${faux.length} réponse(s) à revoir. Passez en échelle logarithmique et comparez chaque courbe à la gaussienne en tirets : des queues plus hautes que la gaussienne donnent K > 0, une répartition qui s'arrête net donne K < 0.`,
+          `✗ ${faux.length} answer(s) to revisit. Switch to the logarithmic scale and compare each curve with the dashed Gaussian: tails higher than the Gaussian give K > 0, a distribution that stops abruptly gives K < 0.`)
+      : t("✓ Exact. A : deux compartiments (une population lente, étroite, et une rapide qui fait des queues lourdes) ; B : un pore fermé aux temps longs, dont les déplacements ne dépassent jamais a ; C : l'eau libre, gaussienne. Le kurtosis ne dit pas « restreint » : il dit « plus de petits et de grands déplacements qu'une gaussienne » (K > 0) ou « moins » (K < 0).",
+          "✓ Correct. A: two compartments (a slow, narrow population and a fast one that makes heavy tails); B: a closed pore at long times, whose displacements never exceed a; C: free water, Gaussian. Kurtosis does not say \"restricted\": it says \"more small and large displacements than a Gaussian\" (K > 0) or \"fewer\" (K < 0).");
+  }
+
+  // -------------------------------------------------------------- partie ②
+  const M = { f: 0.5, D1: 1.2, D2: 0.4 };
+  const stats = () => { const m = M.f * M.D1 + (1 - M.f) * M.D2, m2 = M.f * M.D1 ** 2 + (1 - M.f) * M.D2 ** 2; return { m, K: 3 * (m2 - m * m) / (m * m) }; };
+  UI.slider("#ctl2", { label: t("Fraction rapide f", "Fast fraction f"), min: 0.05, max: 0.95, step: 0.01, value: M.f, fmt: (v) => UI.fmt(100 * v, 0) + (UI.lang === "en" ? "%" : " %"), onInput: (v) => { M.f = v; maj2(); } });
+  UI.slider("#ctl2", { label: t("D rapide", "Fast D"), min: 0.3, max: 3, step: 0.01, value: M.D1, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { M.D1 = v; maj2(); } });
+  UI.slider("#ctl2", { label: t("D lent", "Slow D"), min: 0.02, max: 1.5, step: 0.01, value: M.D2, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { M.D2 = v; maj2(); } });
+  const cm = UI.canvas("#pm", (ctx, w, h) => {
+    const { m } = stats();
+    pm.x = { min: -4.5, max: 4.5, ticks: [-4, -2, 0, 2, 4], label: t("déplacement / écart-type", "displacement / std") };
+    pm.y = { min: 1e-4, max: 2, log: true };
+    pm.frame(ctx, w, h);
+    pm.func((x) => g(x, 1), { color: UI.css("--muted"), width: 1.4, dash: [5, 4] });
+    pm.func((x) => M.f * g(x, M.D1 / m) + (1 - M.f) * g(x, M.D2 / m), { color: UI.css("--c-violet"), width: 2.4, n: 500 });
+  });
+  const pm = new UI.Plot(cm, { x: { min: -4.5, max: 4.5 }, y: { min: 1e-4, max: 2, log: true }, pad: { l: 44, r: 8, t: 8, b: 34 } });
+  function maj2() {
+    const { m, K } = stats();
+    UI.$("#ro2").innerHTML = t(`⟨D⟩ = <b>${UI.fmt(m, 2)}</b> µm²/ms (cible 0,80) · K = 3 Var(D)/⟨D⟩² = <b>${UI.fmt(K, 2)}</b> (cible 1,0)`, `⟨D⟩ = <b>${UI.fmt(m, 2)}</b> µm²/ms (target 0.80) · K = 3 Var(D)/⟨D⟩² = <b>${UI.fmt(K, 2)}</b> (target 1.0)`);
+    const ok = Math.abs(m - 0.8) <= 0.03 && Math.abs(K - 1) <= 0.05, fb = UI.$("#fb2");
+    fb.className = "defi-fb " + (ok ? "ok" : "");
+    fb.innerHTML = ok ? t("✓ Réussi. Remarquez qu'il existe beaucoup de solutions : un même couple (⟨D⟩, K) correspond à une infinité de mélanges. C'est pourquoi le kurtosis seul ne suffit pas à retrouver les compartiments.",
+                          "✓ Done. Notice that there are many solutions: one pair (⟨D⟩, K) corresponds to infinitely many mixtures. This is why kurtosis alone cannot recover the compartments.") : "";
+    cm.redraw();
+  }
+  DEFI.choix("#q3", {
+    question: t("<b>③ Peut-on obtenir un K négatif en mélangeant des compartiments gaussiens ?</b>", "<b>③ Can a negative K be obtained by mixing Gaussian compartments?</b>"),
+    options: [["oui", t("oui, avec les bons réglages", "yes, with the right settings")], ["non", t("non, jamais", "no, never")]],
+    bonne: "non",
+    explication: (v, ok) => ok ? t("K = 3 Var(D)/⟨D⟩² est le rapport d'une variance, toujours positive, à un carré : il ne peut pas être négatif. Seule une restriction (un pore fermé) donne K < 0.", "K = 3 Var(D)/⟨D⟩² is the ratio of a variance, always positive, to a square: it cannot be negative. Only restriction (a closed pore) gives K < 0.")
+                               : t("Essayez avec les curseurs : K ne descend jamais sous zéro. Pourquoi ? Regardez la formule affichée.", "Try with the sliders: K never goes below zero. Why? Look at the formula shown."),
+  });
+  DEFI.solution("#sol", t("A : K = +1,6 (mélange de 70 % à 0,5 et 30 % à 2,0 µm²/ms, exercice a) ; B : K = −0,6 (triangle, pore fermé) ; C : K = 0 (gaussienne). En ②, une solution simple : f = 50 %, D rapide = 1,30, D lent = 0,30 donne ⟨D⟩ = 0,80 et K = 3 × 0,25/0,64 = 1,17 ; en rapprochant un peu les deux D (1,25 et 0,35), on obtient K ≈ 0,95. En ③ : non, K = 3 Var(D)/⟨D⟩² ≥ 0.",
+    "A: K = +1.6 (mixture of 70% at 0.5 and 30% at 2.0 µm²/ms, exercise a); B: K = −0.6 (triangle, closed pore); C: K = 0 (Gaussian). In ②, a simple solution: f = 50%, fast D = 1.30, slow D = 0.30 gives ⟨D⟩ = 0.80 and K = 3 × 0.25/0.64 = 1.17; bringing the two D a little closer (1.25 and 0.35) gives K ≈ 0.95. In ③: no, K = 3 Var(D)/⟨D⟩² ≥ 0."));
+  maj2();
+  window.__etat = (o) => { if (o.log) { P.log = true; plots.forEach((p) => p.c.redraw()); } };
+})();
+</script>
+</body>
+</html>

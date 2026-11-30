@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="What the sequence actually measures">Ce que mesure vraiment la séquence</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #ps { height: 92px; } #pp { height: 250px; } #pc { height: 250px; } #pb { height: 118px; }
+  .gp { display: grid; grid-template-columns: 1.45fr 1fr; gap: 10px; }
+  @media (max-width: 500px) { .gp { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="The gradient applied (effective gradient, sign reversed after the 180° pulse)">Le gradient appliqué (gradient effectif, de signe inversé après l'impulsion de 180°)</h4>
+  <div class="plot" id="ps"></div>
+</div>
+<div class="gp" style="margin-top:10px">
+  <div class="card">
+    <h4 data-en="Molecules between two walls 10 µm apart, and their needle (phase)">Les molécules entre deux parois distantes de 10 µm, et leur aiguille (phase)</h4>
+    <div class="plot" id="pp"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="All the needles together: the signal">Toutes les aiguilles réunies : le signal</h4>
+    <div class="plot" id="pc"></div>
+  </div>
+</div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="Measured ADC / D₀ at the end of the sequence, at equal b">ADC / D₀ mesuré à la fin de la séquence, à b égal</h4>
+  <div class="plot" id="pb"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèle
+  // Deux parois réfléchissantes en x = ±5 µm, eau à D₀ = 2 µm²/ms, pas de temps 0,02 ms.
+  // Le gradient effectif g(t) (+ avant le 180°, − après) fait tourner l'aiguille d'une molécule
+  // à la vitesse γ g(t) x(t) : sa phase finale est φ = γ ∫ g(t) x(t) dt.
+  // Pour comparer les séquences, l'amplitude est choisie pour que b = γ² ∫ F(t)² dt soit le même
+  // (b D₀ = 2), avec F(t) = ∫₀ᵗ g. Le signal est E = |⟨e^{iφ}⟩| et l'ADC = −ln E / b.
+  const A = 10, D0 = 2, DL = 30, DT = 0.02, N = 1500, NAFF = 300, NV = 12, BD = 2, B = BD / D0;
+  const PAS_IMG = 5;    // une image tous les 5 pas (0,1 ms)
+  const MODES = {
+    bref: { nom: t("Lobes brefs (δ = 1 ms)", "Brief lobes (δ = 1 ms)"), court: t("lobes brefs", "brief lobes"), T: DL + 1,
+            g: (tt) => (tt < 1 ? 1 : tt >= DL && tt < DL + 1 ? -1 : 0) },
+    long: { nom: t("Lobes longs (δ = 20 ms)", "Long lobes (δ = 20 ms)"), court: t("lobes longs", "long lobes"), T: DL + 20,
+            g: (tt) => (tt < 20 ? 1 : tt >= DL && tt < DL + 20 ? -1 : 0) },
+    osc: { nom: t("Gradient oscillant (250 Hz)", "Oscillating gradient (250 Hz)"), court: t("gradient oscillant", "oscillating gradient"), T: 40,
+           g: (tt) => Math.cos(2 * Math.PI * 0.25 * tt) },   // cosinus : F(t) = sin/2πf oscille autour de 0
+  };
+  const CLES = ["bref", "long", "osc"];
+  const P = { mode: UI.param("mode") && MODES[UI.param("mode")] ? UI.param("mode") : "bref", tt: 0 };
+
+  // Simulation : les mêmes molécules (même graine) pour les trois séquences.
+  function simuler(m) {
+    const M = MODES[m], nPas = Math.round(M.T / DT), r = DEFI.rng(2024), st = Math.sqrt(2 * D0 * DT);
+    // échelle de la phase pour b fixé
+    let F = 0, IF2 = 0;
+    for (let k = 0; k < nPas; k++) { F += M.g((k + 0.5) * DT) * DT; IF2 += F * F * DT; }
+    const s = Math.sqrt(B / IF2);
+    const x = new Float64Array(N), ph = new Float64Array(N);
+    for (let i = 0; i < N; i++) x[i] = (r() - 0.5) * A;
+    const nImg = Math.floor(nPas / PAS_IMG) + 1;
+    const imgPh = new Float32Array(nImg * NAFF), imgX = new Float32Array(nImg * NV), moy = new Float32Array(nImg), sig = new Float32Array(nImg);
+    const enreg = (j) => {
+      let cr = 0, ci = 0;
+      for (let i = 0; i < N; i++) { cr += Math.cos(ph[i]); ci += Math.sin(ph[i]); }
+      sig[j] = Math.hypot(cr, ci) / N;
+      for (let i = 0; i < NAFF; i++) imgPh[j * NAFF + i] = ph[i];
+      for (let i = 0; i < NV; i++) imgX[j * NV + i] = x[i];
+    };
+    // position moyenne de la molécule suivie (n° 0) pendant le lobe en cours
+    let sx = 0, nx = 0, dernier = 0;
+    enreg(0); moy[0] = x[0];
+    for (let k = 0; k < nPas; k++) {
+      const tt = (k + 0.5) * DT, g = M.g(tt);
+      for (let i = 0; i < N; i++) {
+        ph[i] += s * g * x[i] * DT;
+        let xi = x[i] + st * r.gauss();
+        if (xi > A / 2) xi = A - xi; else if (xi < -A / 2) xi = -A - xi;
+        x[i] = xi;
+      }
+      if (g !== 0 && m !== "osc") { if (dernier === 0) { sx = 0; nx = 0; } sx += x[0]; nx++; }
+      dernier = g;
+      if ((k + 1) % PAS_IMG === 0) { const j = (k + 1) / PAS_IMG; enreg(j); moy[j] = nx ? sx / nx : NaN; }
+    }
+    const E = sig[nImg - 1];
+    return { s, nImg, imgPh, imgX, moy, sig, adc: -Math.log(E) / B / D0, T: M.T };   // ADC / D₀
+  }
+  const SIM = {}; CLES.forEach((m) => (SIM[m] = simuler(m)));
+  const Y = Array.from({ length: NV }, (_, i) => (i + 0.5) / NV);   // couloirs d'affichage
+  const COUL = { suivie: "--t-sb", autres: "--t-lcr", pos: "--pos", neg: "--neg", res: "--ink" };
+  const c = (k) => UI.css(COUL[k]);
+  const img = () => Math.min(SIM[P.mode].nImg - 1, Math.round(P.tt / (DT * PAS_IMG)));
+
+  // ------------------------------------------------------------- contrôles
+  const sM = UI.seg("#ctl", { label: t("Séquence (même b)", "Sequence (same b)"), value: P.mode, options: CLES.map((k) => [k, MODES[k].nom]),
+    onChange: (v) => { anim.pause(); P.mode = v; P.tt = 0; sT.el.querySelector("input").max = 1000; sT.set(0, true); majTout(); } });
+  const bx = UI.el("div", { style: "display:flex;gap:6px;align-items:flex-end" }); UI.$("#ctl").appendChild(bx);
+  const anim = new UI.Anim((dt) => {
+    P.tt = Math.min(SIM[P.mode].T, P.tt + dt * SIM[P.mode].T / 7);   // une séquence en 7 s
+    sT.set(1000 * P.tt / SIM[P.mode].T, true); majTout();
+    return P.tt < SIM[P.mode].T;
+  });
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); P.tt = 0; sT.set(0, true); majTout(); }, "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps", "Time"), min: 0, max: 1000, step: 1, value: 0, fmt: () => UI.fmt(P.tt, 1) + " ms",
+    onInput: (v) => { anim.pause(); P.tt = v / 1000 * SIM[P.mode].T; majTout(); } });
+
+  // ------------------------------------------------------ chronogramme du gradient
+  const cs = UI.canvas("#ps", (ctx, w, h) => {
+    const M = MODES[P.mode];
+    ps.x = { min: 0, max: 50, label: "" }; ps.y = { min: -1.3, max: 1.3, ticks: [0], fmt: () => "", label: "" };
+    ps.frame(ctx, w, h);
+    const xs = [], ys = [];
+    for (let k = 0; k <= 1000; k++) { const tt = k * M.T / 1000; xs.push(tt); ys.push(M.g(tt)); }
+    xs.push(M.T, 50); ys.push(0, 0);
+    ps.area(xs, xs.map(() => 0), ys, UI.css("--c-violet"), 0.18);
+    ps.line(xs, ys, { color: UI.css("--c-violet"), width: 1.8 });
+    if (P.mode !== "osc") { ps.label(0.5, 1.15, t("lobe 1", "lobe 1"), { size: 11, color: UI.css("--ink2") }); ps.label(DL + 0.5, -1.15, t("lobe 2 (signe inversé)", "lobe 2 (sign reversed)"), { size: 11, color: UI.css("--ink2") }); }
+    ps.vline(P.tt, { color: UI.css("--ink"), width: 1.4 });
+    UI.text(ctx, "t = " + UI.fmt(P.tt, 1) + " ms", w - 8, 12, { align: "right", size: 11, color: UI.css("--ink2") });
+  });
+  const ps = new UI.Plot(cs, { x: { min: 0, max: 50 }, y: { min: -1.3, max: 1.3 }, pad: { l: 14, r: 10, t: 6, b: 18 } });
+
+  // ------------------------------------------------------------- le pore
+  const cp = UI.canvas("#pp", (ctx, w, h) => {
+    const S = SIM[P.mode], j = img(), g = MODES[P.mode].g(P.tt);
+    const L = 26, R = w - 26, T = 34, Bb = h - 30, X = (x) => L + (x + A / 2) / A * (R - L);
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(0, 0, w, h);
+    // bande de rotation : vitesse de l'aiguille ∝ g·x
+    if (Math.abs(g) > 1e-3) {
+      for (let px = L; px < R; px += 2) {
+        const x = (px - L) / (R - L) * A - A / 2, v = g * x / (A / 2);
+        ctx.fillStyle = v >= 0 ? c("pos") : c("neg"); ctx.globalAlpha = 0.07 + 0.25 * Math.abs(v);
+        ctx.fillRect(px, T - 12, 2, 10);
+      }
+      ctx.globalAlpha = 1;
+      UI.text(ctx, t("rouge et bleu : les aiguilles tournent en sens opposés", "red and blue: needles turn in opposite directions"), (L + R) / 2, T - 24, { size: 10.5, color: UI.css("--ink2"), align: "center" });
+    } else UI.text(ctx, t("gradient coupé : les aiguilles ne tournent pas, les molécules bougent", "gradient off: needles do not turn, molecules move"), (L + R) / 2, T - 24, { size: 10.5, color: UI.css("--muted"), align: "center" });
+    // parois
+    ctx.fillStyle = UI.css("--wash"); ctx.fillRect(L, T, R - L, Bb - T);
+    ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, Bb); ctx.moveTo(R, T); ctx.lineTo(R, Bb); ctx.stroke();
+    // position moyenne de la molécule suivie pendant le lobe (lobes longs)
+    if (P.mode === "long" && isFinite(S.moy[j]) && Math.abs(g) > 1e-3) {
+      const xm = X(S.moy[j]);
+      ctx.strokeStyle = c("suivie"); ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(xm, T); ctx.lineTo(xm, Bb); ctx.stroke(); ctx.setLineDash([]);
+      UI.text(ctx, t("position moyenne pendant le lobe", "mean position during the lobe"), xm, Bb + 12, { size: 10.5, color: c("suivie"), align: "center", halo: true });
+    }
+    // molécules et aiguilles
+    const lg = Math.min(16, (Bb - T) / NV * 0.9);
+    for (let i = NV - 1; i >= 0; i--) {
+      const x = X(S.imgX[j * NV + i]), y = T + Y[i] * (Bb - T), a = S.imgPh[j * NAFF + i], col = i === 0 ? c("suivie") : c("autres");
+      UI.arrow(ctx, x, y, x + lg * Math.cos(a), y - lg * Math.sin(a), col, i === 0 ? 2.4 : 1.6, 5);
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, i === 0 ? 3.6 : 2.6, 0, 2 * Math.PI); ctx.fill();
+    }
+    UI.text(ctx, "x = −5 µm", L, h - 8, { size: 10.5, color: UI.css("--muted") });
+    UI.text(ctx, "+5 µm", R, h - 8, { size: 10.5, color: UI.css("--muted"), align: "right" });
+  });
+
+  // ------------------------------------------------------- cercle des aiguilles
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    const S = SIM[P.mode], j = img(), cx = w / 2, cy = h / 2 + 4, Rr = Math.min(w, h) / 2 - 26;
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = UI.css("--grid"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, Rr, 0, 2 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx - Rr, cy); ctx.lineTo(cx + Rr, cy); ctx.moveTo(cx, cy - Rr); ctx.lineTo(cx, cy + Rr); ctx.stroke();
+    ctx.fillStyle = c("autres"); ctx.globalAlpha = 0.35;
+    for (let i = 0; i < NAFF; i++) { const a = S.imgPh[j * NAFF + i]; ctx.beginPath(); ctx.arc(cx + Rr * Math.cos(a), cy - Rr * Math.sin(a), 2.2, 0, 2 * Math.PI); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    let cr = 0, ci = 0;
+    for (let i = 0; i < NAFF; i++) { cr += Math.cos(S.imgPh[j * NAFF + i]); ci += Math.sin(S.imgPh[j * NAFF + i]); }
+    const E = S.sig[j], ang = Math.atan2(ci, cr);
+    UI.arrow(ctx, cx, cy, cx + Rr * E * Math.cos(ang), cy - Rr * E * Math.sin(ang), c("res"), 3.2, 10);
+    const a0 = S.imgPh[j * NAFF];
+    ctx.fillStyle = c("suivie"); ctx.beginPath(); ctx.arc(cx + Rr * Math.cos(a0), cy - Rr * Math.sin(a0), 4.5, 0, 2 * Math.PI); ctx.fill();
+    UI.text(ctx, t(`signal E = longueur de la flèche = ${UI.fmt(E, 2)}`, `signal E = arrow length = ${UI.fmt(E, 2)}`), cx, 12, { size: 11.5, align: "center", color: UI.css("--ink"), weight: "600" });
+    UI.text(ctx, t("chaque point : l'aiguille d'une molécule", "each dot: one molecule's needle"), cx, h - 8, { size: 10.5, align: "center", color: UI.css("--muted") });
+  });
+
+  // ------------------------------------------------------------- barres d'ADC
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const L = 150, R = w - 60, rows = [...CLES.map((k) => [MODES[k].court, SIM[k].adc, k]), [t("eau libre", "free water"), 1, "libre"]];
+    const bh = (h - 8) / rows.length;
+    rows.forEach(([nom, v, k], i) => {
+      const y = 4 + i * bh, on = k === P.mode;
+      UI.text(ctx, nom, L - 8, y + bh / 2, { align: "right", size: 11.5, color: on ? UI.css("--ink") : UI.css("--ink2"), weight: on ? "600" : "" });
+      ctx.fillStyle = k === "libre" ? UI.css("--muted") : UI.css("--c-violet"); ctx.globalAlpha = on || k === "libre" ? 1 : 0.4;
+      ctx.fillRect(L, y + 3, Math.max(1, (R - L) * Math.min(v, 1)), bh - 7); ctx.globalAlpha = 1;
+      UI.text(ctx, UI.fmt(v, 2), L + (R - L) * Math.min(v, 1) + 6, y + bh / 2, { size: 11.5, color: UI.css("--ink"), weight: on ? "600" : "" });
+    });
+  });
+
+  // ------------------------------------------------------------------- récit
+  function recit() {
+    const M = P.mode, tt = P.tt, S = SIM[M], fin = tt >= S.T - 1e-6;
+    let step, txt;
+    if (M === "osc") {
+      step = fin ? t("Gradient oscillant : fin", "Oscillating gradient: end") : t("Gradient oscillant", "Oscillating gradient");
+      txt = fin ? t(`Le gradient change de sens toutes les 2 ms : seuls comptent les déplacements faits en une demi-période, environ 1 ms. En si peu de temps, presque aucune molécule ne touche les parois : l'ADC vaut ${UI.fmt(S.adc, 2)} D₀, presque l'eau libre. Le gradient oscillant sonde les temps courts (t ≈ 1/(4f)), là où l'on voit la surface des membranes.`,
+                    `The gradient changes direction every 2 ms: only displacements made within half a period, about 1 ms, count. In so little time, almost no molecule touches the walls: the ADC is ${UI.fmt(S.adc, 2)} D₀, almost free water. The oscillating gradient probes short times (t ≈ 1/(4f)), where the membrane surface shows.`)
+                : t("Les aiguilles tournent dans un sens puis dans l'autre, au rythme du gradient. Une molécule qui reste sur place revient toujours à zéro ; seule une molécule qui se déplace pendant une oscillation garde un angle.",
+                    "The needles turn one way then the other, following the gradient. A molecule that stays put always returns to zero; only a molecule that moves during an oscillation keeps an angle.");
+    } else if (tt < (M === "bref" ? 1 : 20)) {
+      step = t("Premier lobe", "First lobe");
+      txt = M === "bref" ? t("Lobe bref : en 1 ms les molécules ont à peine bougé. Chaque aiguille tourne d'un angle proportionnel à sa position : c'est une photo des positions, codées en angle.", "Brief lobe: in 1 ms the molecules have barely moved. Each needle turns by an angle proportional to its position: a snapshot of the positions, encoded as angles.")
+                         : t("Lobe long : pendant les 20 ms du lobe, chaque molécule fait plusieurs allers-retours entre les parois pendant que son aiguille tourne. L'angle accumulé reflète donc sa position moyenne (trait orange), qui reste près du centre.", "Long lobe: during the 20 ms of the lobe, each molecule makes several round trips between the walls while its needle turns. The accumulated angle therefore reflects its mean position (orange line), which stays near the centre.");
+    } else if (tt < DL) {
+      step = t("Entre les lobes", "Between the lobes");
+      txt = t("Le gradient est coupé : les aiguilles gardent leur angle, les molécules continuent de diffuser et se mélangent dans le pore.", "The gradient is off: the needles keep their angle, the molecules keep diffusing and mix within the pore.");
+    } else if (!fin) {
+      step = t("Second lobe", "Second lobe");
+      txt = t("Le second lobe fait tourner les aiguilles en sens inverse. Une molécule revenue à sa position de départ retrouverait l'angle zéro ; celles qui ont bougé gardent un angle proportionnel à leur déplacement.", "The second lobe turns the needles the other way. A molecule back at its starting position would return to zero angle; those that have moved keep an angle proportional to their displacement.");
+    } else {
+      step = t("Fin : le signal", "End: the signal");
+      const b = SIM.bref.adc, l = SIM.long.adc;
+      txt = M === "bref" ? t(`Les aiguilles sont dispersées selon le déplacement vrai des molécules entre les deux photos : ADC = ${UI.fmt(b, 2)} D₀, la valeur D(Δ) du pore. Passez aux lobes longs, à b égal.`, `The needles are spread according to the true displacement of the molecules between the two snapshots: ADC = ${UI.fmt(b, 2)} D₀, the pore's D(Δ) value. Switch to long lobes, at equal b.`)
+                         : t(`Avec des lobes longs, l'angle de chaque aiguille dépend de la position moyenne pendant chaque lobe, qui varie moins que la position instantanée : les aiguilles sont moins dispersées, le signal reste plus fort, et l'ADC tombe à ${UI.fmt(l, 2)} D₀ contre ${UI.fmt(b, 2)} avec des lobes brefs. Le pore paraît plus petit alors que rien n'a changé dans le tissu.`, `With long lobes, each needle's angle depends on the mean position during each lobe, which varies less than the instantaneous position: the needles are less spread, the signal stays stronger, and the ADC drops to ${UI.fmt(l, 2)} D₀ against ${UI.fmt(b, 2)} with brief lobes. The pore looks smaller although nothing has changed in the tissue.`);
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  function majTout() { cs.redraw(); cp.redraw(); cc.redraw(); cb.redraw(); recit(); }
+  UI.onTheme(majTout);
+  majTout();
+  window.__etat = (o) => { anim.pause(); if (o.mode) { P.mode = o.mode; sM.set(o.mode, true); } P.tt = o.fin ? SIM[P.mode].T : (o.tt || 0); sT.set(1000 * P.tt / SIM[P.mode].T, true); majTout(); };
+})();
+</script>
+</body>
+</html>

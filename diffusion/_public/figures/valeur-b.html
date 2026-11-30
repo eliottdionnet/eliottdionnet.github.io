@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Stejskal-Tanner sequence and b-value">Séquence de Stejskal-Tanner et valeur de b</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pg { height: 150px; } #pq { height: 130px; } #pq2 { height: 150px; }
+</style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Presets:">Réglages types :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="What the scanner plays: RF pulses and diffusion gradient G(t)">Ce que joue la machine : impulsions RF et gradient de diffusion G(t)</h4>
+  <div class="plot" id="pg"></div>
+  <h4 style="margin-top:6px" data-en="Slope of the phase ramp q(t) = γ × (gradient area, sign flipped by the 180°)">Pente de la rampe de phase q(t) = γ × (aire du gradient, signe inversé par le 180°)</h4>
+  <div class="plot" id="pq"></div>
+  <h4 style="margin-top:6px" data-en="q(t)²: the shaded area is the b-value">q(t)² : l'aire colorée est la valeur de b</h4>
+  <div class="plot" id="pq2"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const P = { G: 40, d: 20, D: 30 };
+  const T1 = 5;                                   // ms entre le 90° et le premier lobe
+  const te = () => P.D + P.d + 2 * T1;
+  const t180 = () => te() / 2;
+  const tmax = () => Math.max(80, Math.ceil((te() + 8) / 10) * 10);
+
+  const sG = UI.slider("#ctl", { label: t("Amplitude G", "Amplitude G"), min: 0, max: 80, step: 1, value: P.G, unit: "mT/m",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.G = v; redraw(); } });
+  const sd = UI.slider("#ctl", { label: t("Durée d'un lobe δ", "Lobe duration δ"), min: 1, max: 40, step: 1, value: P.d, unit: "ms",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.d = v; if (P.D < P.d + 4) { P.D = P.d + 4; sD.set(P.D, true); } redraw(); } });
+  const sD = UI.slider("#ctl", { label: t("Écart entre les lobes Δ", "Lobe separation Δ"), min: 5, max: 80, step: 1, value: P.D, unit: "ms",
+    fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.D = Math.max(v, P.d + 4); if (P.D !== v) sD.set(P.D, true); redraw(); } });
+
+  const PRESETS = [
+    [t("Clinique, b ≈ 1000", "Clinical, b ≈ 1000"), { G: 40, d: 20, D: 30 }],
+    [t("Lobes courts et forts", "Short strong lobes"), { G: 80, d: 8, D: 36 }],
+    [t("Gradient faible", "Weak gradient"), { G: 20, d: 32, D: 44 }],
+  ];
+  const btns = PRESETS.map(([lab, o]) => UI.button("#pre", lab, () => {
+    Object.assign(P, o); sG.set(P.G, true); sd.set(P.d, true); sD.set(P.D, true); redraw();
+  }, "btn"));
+
+  // G(t) réel et q(t) (rad/µm) : le 180° change le signe de la phase déjà accumulée,
+  // ce qui revient à compter le second lobe avec le signe opposé.
+  const Gt = (x) => ((x >= T1 && x <= T1 + P.d) || (x >= T1 + P.D && x <= T1 + P.D + P.d) ? P.G : 0);
+  function q(x) {
+    const k = DIFF.GAMMA * P.G * 1e-6;
+    if (x <= T1) return 0;
+    if (x <= T1 + P.d) return k * (x - T1);
+    if (x <= T1 + P.D) return k * P.d;
+    if (x <= T1 + P.D + P.d) return k * (P.d - (x - T1 - P.D));
+    return 0;
+  }
+  const violet = () => UI.css("--c-violet"), acc = () => UI.css("--accent");
+
+  function marques(pl, lab) {
+    pl.vline(0, { color: violet(), width: 2, label: lab ? "90°" : "" });
+    pl.vline(t180(), { color: violet(), width: 2, label: lab ? "180°" : "" });
+    pl.vline(te(), { color: UI.css("--c-rouge"), width: 1.5, dash: [4, 3], label: lab ? t("écho, TE = ", "echo, TE = ") + UI.fmt(te(), 0) + " ms" : "", labelLeft: te() > tmax() * 0.72 });
+  }
+  const cg = UI.canvas("#pg", (ctx, w, h) => {
+    pg.x = { min: -2, max: tmax() };
+    pg.frame(ctx, w, h);
+    const xs = [], ys = [], z = [];
+    for (let i = 0; i <= 1200; i++) { const x = -2 + (tmax() + 2) * i / 1200; xs.push(x); ys.push(Gt(x)); z.push(0); }
+    pg.area(xs, z, ys, acc(), 0.25);
+    pg.line(xs, ys, { color: acc(), width: 2 });
+    marques(pg, true);
+    if (P.G > 4) {
+      pg.label(T1 + P.d / 2, P.G, "δ", { align: "center", dy: -9, color: UI.css("--ink"), weight: "600" });
+      const y = 96;
+      const a = pg.X(T1), b = pg.X(T1 + P.D), yy = pg.Y(y);
+      UI.arrow(ctx, a, yy, b, yy, UI.css("--ink2"), 1.2, 6); UI.arrow(ctx, b, yy, a, yy, UI.css("--ink2"), 1.2, 6);
+      UI.text(ctx, "Δ", (a + b) / 2 - 14, yy + 10, { align: "center", color: UI.css("--ink"), weight: "600", halo: true });
+    }
+  });
+  const pg = new UI.Plot(cg, { x: { min: -2, max: 80 }, y: { min: 0, max: 125, ticks: [0, 40, 80], label: "G (mT/m)" }, pad: { l: 52, r: 14, t: 6, b: 20 } });
+
+  const cq = UI.canvas("#pq", (ctx, w, h) => {
+    const top = Math.max(0.05, 1.25 * DIFF.q(P.G, P.d));
+    pq.x = { min: -2, max: tmax() };
+    pq.y = { min: 0, max: top, label: "q (rad/µm)" };
+    pq.frame(ctx, w, h);
+    pq.func(q, { color: UI.css("--ink"), width: 2.2, n: 1200 });
+    marques(pq, false);
+    pq.label(T1 + (P.d + P.D) / 2, DIFF.q(P.G, P.d), "q = γGδ = " + UI.fmt(DIFF.q(P.G, P.d), 3) + " rad/µm", { align: "center", dy: -10, color: UI.css("--ink"), weight: "600" });
+  });
+  const pq = new UI.Plot(cq, { x: { min: -2, max: 80 }, y: { min: 0, max: 1 }, pad: { l: 52, r: 14, t: 6, b: 20 } });
+
+  const cq2 = UI.canvas("#pq2", (ctx, w, h) => {
+    const top = Math.max(0.0025, 1.25 * DIFF.q(P.G, P.d) ** 2);
+    p2.x = { min: -2, max: tmax(), label: t("temps (ms)", "time (ms)") };
+    p2.y = { min: 0, max: top, label: "q² (rad²/µm²)" };
+    p2.frame(ctx, w, h);
+    const xs = [], ys = [], z = [];
+    for (let i = 0; i <= 1200; i++) { const x = -2 + (tmax() + 2) * i / 1200; xs.push(x); ys.push(q(x) ** 2); z.push(0); }
+    p2.area(xs, z, ys, UI.css("--c-rouge"), 0.28);
+    p2.line(xs, ys, { color: UI.css("--c-rouge"), width: 2.2 });
+    marques(p2, false);
+    p2.label(T1 + (P.d + P.D) / 2, DIFF.q(P.G, P.d) ** 2 * 0.45, "b = " + UI.fmt(DIFF.b(P.G, P.d, P.D), 0) + " s/mm²", { align: "center", color: UI.css("--ink"), weight: "600", size: 13 });
+  });
+  const p2 = new UI.Plot(cq2, { x: { min: -2, max: 80 }, y: { min: 0, max: 1 }, pad: { l: 52, r: 14, t: 6, b: 36 } });
+
+  function redraw() {
+    cg.redraw(); cq.redraw(); cq2.redraw();
+    const b = DIFF.b(P.G, P.d, P.D);
+    const p = (v) => UI.fmt(100 * v, v < 0.1 ? 1 : 0) + (UI.lang === "en" ? "%" : " %");
+    UI.$("#ro").innerHTML = t(
+      `<b>b = γ²G²δ²(Δ − δ/3) = ${UI.fmt(b, 0)} s/mm²</b> · TE minimal ≈ ${UI.fmt(te(), 0)} ms · signal restant par diffusion : SB ${p(DIFF.att(b, 0.7))}, LCR ${p(DIFF.att(b, 3))} · signal restant par T₂ à ce TE : SB ${p(Math.exp(-te() / 80))}`,
+      `<b>b = γ²G²δ²(Δ − δ/3) = ${UI.fmt(b, 0)} s/mm²</b> · minimum TE ≈ ${UI.fmt(te(), 0)} ms · signal left after diffusion: WM ${p(DIFF.att(b, 0.7))}, CSF ${p(DIFF.att(b, 3))} · signal left after T₂ at this TE: WM ${p(Math.exp(-te() / 80))}`);
+    btns.forEach((bt, i) => { const o = PRESETS[i][1]; bt.classList.toggle("on", o.G === P.G && o.d === P.d && o.D === P.D); });
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); sG.set(P.G, true); sd.set(P.d, true); sD.set(P.D, true); redraw(); };
+})();
+</script>
+</body>
+</html>

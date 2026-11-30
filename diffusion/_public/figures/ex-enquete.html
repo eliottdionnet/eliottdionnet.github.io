@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Investigating a lesion">Enquête sur une lésion</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  .etape { margin-top: 10px; }
+  .etape h4 { margin: 0 0 6px; }
+  .verrou { font-size: 12.5px; color: var(--muted); margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--border); border-radius: 10px; }
+  table.mes { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin: 2px 0 4px; }
+  table.mes td, table.mes th { padding: 3px 10px 3px 0; text-align: left; }
+  table.mes th { color: var(--ink2); font-weight: 600; }
+  #pm { height: 260px; }
+  .seqinfo { font-size: 12.5px; color: var(--ink2); margin: 2px 0 6px; }
+  .hyp .defi-bloc { margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="defi-etapes" id="chips"></div>
+
+<div class="card etape" id="e1">
+  <h4 data-en="Step 1. What the ADC map says">Étape 1. Ce que dit la carte d'ADC</h4>
+  <div id="constat"></div>
+  <div id="q1"></div>
+</div>
+
+<div class="card etape hyp" id="e2" style="display:none">
+  <h4 data-en="Step 2. Three hypotheses, three predictions">Étape 2. Trois hypothèses, trois prédictions</h4>
+  <div class="defi-q" data-en="For each possible cause, how does the ratio between the ADC of the lesion and that of healthy tissue change as the diffusion time gets longer?">Pour chaque cause possible, comment varie le rapport entre l'ADC de la lésion et celui du tissu sain quand on allonge le temps de diffusion ?</div>
+  <div id="q2"></div>
+</div>
+
+<div class="card etape" id="e3" style="display:none">
+  <h4 data-en="Step 3. Measure (five measurements)">Étape 3. Mesurer (cinq mesures)</h4>
+  <div class="controls" id="ctl"></div>
+  <div class="seqinfo" id="seq"></div>
+  <div class="controls" id="ctl2"></div>
+  <div class="plot" id="pm"></div>
+  <div class="legend" id="leg"></div>
+  <div class="defi-fb" id="indice"></div>
+</div>
+
+<div class="card etape" id="e4" style="display:none">
+  <h4 data-en="Step 4. Conclude">Étape 4. Conclure</h4>
+  <div id="q4"></div>
+</div>
+
+<div class="verrou" id="verrou"></div>
+<div class="story" id="bilan" style="display:none"></div>
+
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèle
+  // Deux compartiments sans échange, signal à b = 1000 s/mm² (1 ms/µm²) :
+  //  - eau intracellulaire entre deux parois distantes de a (D(t) exact, RES.dPlans) ;
+  //  - eau extracellulaire gênée : D(t) = D∞ + (D₀ − D∞)/(1 + √(t/τ)), D∞ = D₀/λ².
+  // ADC(t) = −ln[f e^{−D_i(t)} + (1 − f) e^{−D_e(t)}]. Tissu sain : ADC ≈ 0,78 µm²/ms à 40 ms.
+  const SAIN = { f: 0.55, a: 14, Di: 2.0, De: 3.0, lam: 1.55, th: 3, s0: 1.0 };
+  const HYP = {
+    visc:   { p: { ...SAIN, Di: 1.3, De: 1.95 }, nom: t("Une eau plus visqueuse", "More viscous water"), court: t("eau visqueuse", "viscous water"), coul: "--t-sb" },
+    gonfle: { p: { ...SAIN, f: 0.78, a: 15, lam: 1.95 }, nom: t("Des cellules gonflées (œdème cytotoxique)", "Swollen cells (cytotoxic edema)"), court: t("cellules gonflées", "swollen cells"), coul: "--c-rouge" },
+    vasog:  { p: { ...SAIN, f: 0.38, a: 13, lam: 1.35, s0: 1.08 }, nom: t("Du liquide entre les cellules (œdème vasogénique)", "Fluid between the cells (vasogenic edema)"), court: t("liquide en plus", "extra fluid"), coul: "--t-lcr" },
+  };
+  function adc(p, tt) {
+    const Di = RES.dPlans(tt, p.Di, p.a), Dinf = p.De / (p.lam * p.lam), De = Dinf + (p.De - Dinf) / (1 + Math.sqrt(tt / p.th));
+    return -Math.log(p.f * Math.exp(-Di) + (1 - p.f) * Math.exp(-De));
+  }
+  const rapport = (k, tt) => adc(HYP[k].p, tt) / adc(SAIN, tt);
+  const ORDRE = ["gonfle", "visc", "vasog"];
+  const P = { cas: 0, t: 1, essais: 1 };
+  let pts = [], rng = DEFI.rng(7), voirHyp = false;
+  const scen = () => ORDRE[P.cas % ORDRE.length];
+  const pc = (r) => `${r >= 1 ? "+" : "−"}${UI.fmt(Math.abs(100 * (r - 1)), 0)} %`;
+
+  // ------------------------------------------------------------------ étapes
+  const NOMS = [t("1 Constat", "1 Finding"), t("2 Prédictions", "2 Predictions"), t("3 Mesures", "3 Measurements"), t("4 Conclusion", "4 Conclusion")];
+  let etape = 1;
+  function ouvrir(n) {
+    etape = Math.max(etape, n);
+    [1, 2, 3, 4].forEach((k) => { UI.$("#e" + k).style.display = k <= etape ? "" : "none"; });
+    UI.$("#chips").innerHTML = NOMS.map((s, i) => `<span class="${i + 1 <= etape ? "on" : ""}">${s}</span>`).join("");
+    const msg = { 1: t("L'étape 2 s'ouvrira quand vous aurez trouvé ce que dit la carte d'ADC.", "Step 2 opens once you have found what the ADC map says."),
+      2: t("L'étape 3 s'ouvrira quand vos trois prédictions seront justes.", "Step 3 opens once your three predictions are right."),
+      3: t("L'étape 4 s'ouvrira après trois mesures au moins.", "Step 4 opens after at least three measurements."), 4: "" }[etape];
+    UI.$("#verrou").style.display = msg ? "" : "none"; UI.$("#verrou").innerHTML = "🔒 " + msg;
+  }
+
+  // ---------------------------------------------------- étape 1 : le constat
+  let q1 = null;
+  function constat() {
+    const k = scen(), l = adc(HYP[k].p, 40), s = adc(SAIN, 40), baisse = l < s;
+    UI.$("#constat").innerHTML = `<table class="mes"><tr><th></th><th>${t("lésion", "lesion")}</th><th>${t("tissu sain voisin", "nearby healthy tissue")}</th></tr>` +
+      `<tr><td>${t("ADC (b = 1000 s/mm², Δ = 40 ms)", "ADC (b = 1000 s/mm², Δ = 40 ms)")}</td><td><b>${UI.fmt(l, 2)}</b></td><td>${UI.fmt(s, 2)} µm²/ms</td></tr>` +
+      `<tr><td>${t("signal sans pondération S₀", "unweighted signal S₀")}</td><td><b>${UI.fmt(HYP[k].p.s0, 2)}</b></td><td>1,00</td></tr></table>` +
+      `<div class="seqinfo">${t(`L'ADC de la lésion est ${baisse ? "plus bas" : "plus haut"} de ${UI.fmt(Math.abs(100 * (l / s - 1)), 0)} %.`, `The lesion ADC is ${UI.fmt(Math.abs(100 * (l / s - 1)), 0)}% ${baisse ? "lower" : "higher"}.`)}</div>`;
+    UI.$("#q1").innerHTML = "";
+    q1 = DEFI.choix("#q1", {
+      question: t("Que peut-on conclure de cette seule mesure ?", "What can be concluded from this single measurement?"),
+      options: [
+        ["eau", baisse ? t("La lésion contient moins d'eau que le tissu sain.", "The lesion contains less water than healthy tissue.") : t("La lésion contient beaucoup plus d'eau que le tissu sain.", "The lesion contains much more water than healthy tissue.")],
+        ["bouge", baisse ? t("En 40 ms, l'eau de la lésion se déplace moins loin, sans qu'on sache encore pourquoi.", "In 40 ms, water in the lesion travels less far, but we do not yet know why.") : t("En 40 ms, l'eau de la lésion se déplace plus loin, sans qu'on sache encore pourquoi.", "In 40 ms, water in the lesion travels further, but we do not yet know why.")],
+        ["cause", baisse ? t("Les cellules de la lésion ont gonflé.", "The cells of the lesion have swollen.") : t("Du liquide s'est accumulé entre les cellules.", "Fluid has accumulated between the cells.")],
+      ],
+      bonne: "bouge",
+      explication: (v) => ({
+        eau: t("Non. L'ADC est calculé en divisant deux images, ce qui élimine la quantité d'eau. C'est S₀ qui la reflète, et il a à peine changé.", "No. The ADC is computed by dividing two images, which removes the amount of water. S₀ reflects it, and it has barely changed."),
+        bouge: t("Oui. L'ADC dit seulement à quel point l'eau peut bouger pendant la mesure. Il ne dit pas pourquoi.", "Yes. The ADC only says how freely water can move during the measurement. It does not say why."),
+        cause: t("Pas encore. C'est une cause possible, mais d'autres causes donneraient presque le même ADC à 40 ms. Une seule mesure ne permet pas de choisir.", "Not yet. It is a possible cause, but other causes would give almost the same ADC at 40 ms. A single measurement cannot decide."),
+      })[v],
+      onChoix: (v) => { if (v === "bouge") ouvrir(2); },
+    });
+  }
+
+  // ---------------------------------------------------- étape 2 : prédictions
+  const Q2 = {};
+  const OPT2 = [["court", t("Il baisse surtout aux temps courts.", "It drops mostly at short times.")], ["long", t("Il baisse surtout aux temps longs.", "It drops mostly at long times.")],
+    ["egal", t("Il baisse autant à tous les temps.", "It drops equally at all times.")], ["hausse", t("Il augmente.", "It increases.")]];
+  const EXPL2 = {
+    visc: { bonne: "court", court: t("Oui. Aux temps courts, l'eau n'a encore touché aucune paroi, donc toute la baisse de D₀ se voit. Aux temps longs, l'eau enfermée dans les cellules est limitée par les parois, qui n'ont pas changé, et la baisse s'atténue.", "Yes. At short times, water has not yet touched any wall, so the whole drop of D₀ shows. At long times, water trapped in cells is limited by the walls, which have not changed, and the drop fades."),
+      egal: t("Presque. Aux temps courts, toute l'eau sent la viscosité. Mais aux temps longs, l'eau enfermée dans les cellules est limitée par les parois, qui n'ont pas changé, et la baisse s'atténue.", "Almost. At short times, all the water feels the viscosity. But at long times, water trapped in cells is limited by the walls, which have not changed, and the drop fades."),
+      long: t("Non. La viscosité change D₀, et D₀ se voit surtout aux temps courts, avant que les molécules ne touchent une paroi.", "No. Viscosity changes D₀, and D₀ shows mostly at short times, before molecules touch a wall."),
+      hausse: t("Non. Une eau plus visqueuse bouge moins, l'ADC ne peut que baisser.", "No. More viscous water moves less, so the ADC can only drop.") },
+    gonfle: { bonne: "long", long: t("Oui. Aux temps courts, presque aucune molécule n'a touché de paroi, donc rien ne change. Plus on attend, plus les molécules sentent des cellules plus grosses et des couloirs plus étroits, et la baisse se creuse.", "Yes. At short times, almost no molecule has touched a wall, so nothing changes. The longer we wait, the more molecules feel bigger cells and narrower corridors, and the drop deepens."),
+      court: t("Non. Aux temps courts, les molécules n'ont pas encore rencontré de paroi, elles ne peuvent pas sentir le gonflement.", "No. At short times, molecules have not yet met a wall, so they cannot feel the swelling."),
+      egal: t("Non. Un changement de géométrie ne se voit qu'une fois que les molécules ont parcouru quelques micromètres.", "No. A change of geometry only shows once molecules have travelled a few micrometres."),
+      hausse: t("Non. Des cellules gonflées laissent moins de place à l'eau, l'ADC baisse.", "No. Swollen cells leave less room for water, so the ADC drops.") },
+    vasog: { bonne: "hausse", hausse: t("Oui. Le liquide entre les cellules est de l'eau presque libre, donc l'ADC augmente, et d'autant plus aux temps longs que l'eau a eu le temps de profiter de cet espace.", "Yes. Fluid between cells is almost free water, so the ADC rises, all the more at long times since the water has had time to use this space."),
+      autre: t("Non. Du liquide entre les cellules donne plus de place à l'eau, l'ADC ne peut pas baisser.", "No. Fluid between the cells gives water more room, so the ADC cannot drop.") },
+  };
+  ["visc", "gonfle", "vasog"].forEach((k) => {
+    Q2[k] = DEFI.choix("#q2", {
+      question: `<b>${HYP[k].nom}</b>`, options: OPT2, bonne: EXPL2[k].bonne,
+      explication: (v) => EXPL2[k][v] || EXPL2[k].autre,
+      onChoix: () => { if (Object.values(Q2).every((q) => q.valeur === q.bonne)) ouvrir(3); },
+    });
+  });
+
+  // ---------------------------------------------------- étape 3 : mesures
+  const BUDGET = 5;
+  const sT = UI.slider("#ctl", { label: t("Temps de diffusion", "Diffusion time"), min: 0.5, max: 80, log: true, value: P.t, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.t = v; seq(); } });
+  const bM = UI.button("#ctl", "", () => mesurer(), "btn primary");
+  UI.button("#ctl", t("Recommencer les mesures", "Restart the measurements"), () => { pts = []; P.essais++; voirHyp = false; cH.set(false, true); maj3(); });
+  const cH = UI.check("#ctl2", { label: t("Comparer aux trois hypothèses", "Compare with the three hypotheses"), value: false, onChange: (v) => { voirHyp = v; cv.redraw(); } });
+  function seq() {
+    UI.$("#seq").innerHTML = P.t < 8
+      ? t(`Séquence : gradient oscillant à ${UI.fmt(1000 / (4 * P.t), 0)} Hz (temps effectif ≈ 1/(4f) = ${UI.fmt(P.t, 1)} ms).`, `Sequence: oscillating gradient at ${UI.fmt(1000 / (4 * P.t), 0)} Hz (effective time ≈ 1/(4f) = ${UI.fmt(P.t, 1)} ms).`)
+      : t(`Séquence : deux lobes brefs séparés de Δ = ${UI.fmt(P.t, 0)} ms.`, `Sequence: two short lobes separated by Δ = ${UI.fmt(P.t, 0)} ms.`);
+  }
+  function mesurer() {
+    if (pts.length >= BUDGET) return;
+    const r = rapport(scen(), P.t) * (1 + 0.02 * rng.gauss());
+    pts.push({ t: P.t, r });
+    maj3();
+  }
+  const cv = UI.canvas("#pm", (ctx, w, h) => {
+    pl.frame(ctx, w, h);
+    pl.hline(1, { color: UI.css("--muted"), dash: [4, 4], width: 1.2, label: t("comme le tissu sain", "same as healthy tissue"), labelDy: -8 });
+    pl.area([0.4, 3], [pl.y.min, pl.y.min], [pl.y.max, pl.y.max], UI.css("--t-sb"), 0.05);
+    pl.label(0.45, pl.y.max, t("temps courts", "short times"), { dy: 10, size: 10.5, color: UI.css("--muted") });
+    pl.label(95, pl.y.max, t("temps longs", "long times"), { dy: 10, size: 10.5, color: UI.css("--muted"), align: "right" });
+    if (voirHyp) {
+      const fins = [];
+      for (const k of ["visc", "gonfle", "vasog"]) {
+        pl.func((x) => rapport(k, x), { color: UI.css(HYP[k].coul), width: 2, dash: [6, 4] });
+        fins.push({ name: HYP[k].court, f: (x) => rapport(k, x), color: UI.css(HYP[k].coul) });
+      }
+      pl.endLabels(fins, 100);
+    }
+    for (const p of pts) {
+      const x = pl.X(p.t);
+      ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(x, pl.Y(p.r * 0.98)); ctx.lineTo(x, pl.Y(p.r * 1.02)); ctx.stroke();
+      pl.dot(p.t, p.r, { color: UI.css("--ink"), r: 5 });
+    }
+  });
+  const pl = new UI.Plot(cv, { x: { min: 0.4, max: 100, log: true, label: t("temps de diffusion (ms)", "diffusion time (ms)") }, y: { min: 0.45, max: 1.75, label: t("ADC lésion / ADC sain", "lesion ADC / healthy ADC") }, pad: { l: 50, r: 92, t: 16, b: 36 } });
+  function indice() {
+    const n = pts.length, courts = pts.filter((p) => p.t <= 3).length, longs = pts.filter((p) => p.t >= 20).length;
+    let m;
+    if (!n) m = t("Choisissez un temps de diffusion, puis mesurez. Où pensez-vous que les hypothèses se distinguent le mieux ?", "Choose a diffusion time, then measure. Where do you think the hypotheses differ most?");
+    else if (!courts && longs) m = t("Vos mesures sont toutes aux temps longs. À 40 ms, une eau plus visqueuse et des cellules gonflées donnent presque la même baisse. Essayez un temps court.", "All your measurements are at long times. At 40 ms, more viscous water and swollen cells give almost the same drop. Try a short time.");
+    else if (courts && !longs) m = t("Vos mesures sont toutes aux temps courts. Ajoutez un temps long pour voir si l'écart au tissu sain se creuse ou s'atténue.", "All your measurements are at short times. Add a long time to see whether the gap to healthy tissue widens or fades.");
+    else if (!courts && !longs) m = t("Vos temps sont tous moyens. Écartez-les davantage, du plus court (0,5 ms) au plus long (80 ms).", "Your times are all intermediate. Spread them more, from the shortest (0.5 ms) to the longest (80 ms).");
+    else m = t("Vous avez des temps courts et des temps longs. Regardez où l'écart au tissu sain est le plus grand.", "You have short and long times. Look at where the gap to healthy tissue is largest.");
+    if (n >= BUDGET) m += " " + t("Vos cinq mesures sont faites.", "Your five measurements are done.");
+    const el = UI.$("#indice"); el.className = "defi-fb ok"; el.innerHTML = m;
+  }
+  function maj3() {
+    const reste = BUDGET - pts.length;
+    bM.innerHTML = t(`Mesurer (reste ${reste})`, `Measure (${reste} left)`);
+    bM.disabled = reste <= 0;
+    cH.el.style.display = pts.length >= 3 ? "" : "none";
+    UI.$("#leg").innerHTML = pts.length ? `<span>${t("Vos mesures", "Your measurements")} : ${pts.map((p) => `${UI.fmt(p.t, p.t < 10 ? 1 : 0)} ms → ${pc(p.r)}`).join(" · ")}</span>` : "";
+    cv.redraw(); indice();
+    if (pts.length >= 3) ouvrir(4);
+  }
+
+  // ---------------------------------------------------- étape 4 : conclusion
+  let q4 = null;
+  function conclusion() {
+    UI.$("#q4").innerHTML = "";
+    q4 = DEFI.choix("#q4", {
+      question: t("D'après vos mesures, quelle est la cause ?", "According to your measurements, what is the cause?"),
+      options: ["visc", "gonfle", "vasog"].map((k) => [k, HYP[k].nom]),
+      bonne: scen(),
+      explication: (v, ok) => {
+        const tri = pts.slice().sort((a, b) => a.t - b.t), c = tri[0], l = tri[tri.length - 1];
+        const donnees = tri.length ? t(`À ${UI.fmt(c.t, c.t < 10 ? 1 : 0)} ms, la lésion est à ${pc(c.r)} du tissu sain, à ${UI.fmt(l.t, l.t < 10 ? 1 : 0)} ms à ${pc(l.r)}. `, `At ${UI.fmt(c.t, c.t < 10 ? 1 : 0)} ms, the lesion is at ${pc(c.r)} of healthy tissue, at ${UI.fmt(l.t, l.t < 10 ? 1 : 0)} ms at ${pc(l.r)}. `) : "";
+        const pourquoi = {
+          visc: t("La baisse est la plus forte aux temps courts, avant que l'eau ne touche une paroi : c'est D₀ lui-même qui a baissé.", "The drop is strongest at short times, before water touches a wall: D₀ itself has dropped."),
+          gonfle: t("La baisse est faible aux temps courts et se creuse aux temps longs : c'est la géométrie qui a changé, pas l'eau.", "The drop is small at short times and deepens at long times: the geometry changed, not the water."),
+          vasog: t("L'ADC augmente, surtout aux temps longs : l'eau a gagné de la place entre les cellules.", "The ADC rises, mostly at long times: water has gained room between the cells."),
+        };
+        if (!ok) return donnees + t("Ce n'est pas ce que montrent vos mesures. Cochez « Comparer aux trois hypothèses » à l'étape 3, ou refaites des mesures à des temps plus écartés.", "That is not what your measurements show. Tick 'Compare with the three hypotheses' in step 3, or measure again at more widely spread times.");
+        const courts = pts.some((p) => p.t <= 3), longs = pts.some((p) => p.t >= 20);
+        const prudence = courts && longs ? "" : " " + t("Attention, sans mesure aux temps courts et aux temps longs, vos données ne permettaient pas vraiment de l'affirmer.", "Careful: without measurements at both short and long times, your data could not really prove it.");
+        return donnees + pourquoi[v] + prudence;
+      },
+      onChoix: (v) => { if (v === scen()) bilan(); },
+    });
+  }
+  function bilan() {
+    const b = UI.$("#bilan"); b.style.display = "";
+    b.innerHTML = `<span class="step">${t("Enquête résolue", "Case solved")}</span>` +
+      t(`Il vous a fallu ${pts.length} mesures${P.essais > 1 ? ` et ${P.essais} séries` : ""}. Une seule carte d'ADC ne pouvait pas trancher : c'est la façon dont l'écart au tissu sain change avec le temps de diffusion qui désigne la cause. C'est le raisonnement qu'ont suivi Does et ses collègues pour l'AVC. `,
+        `It took you ${pts.length} measurements${P.essais > 1 ? ` and ${P.essais} series` : ""}. A single ADC map could not decide: it is how the gap to healthy tissue changes with diffusion time that points to the cause. This is the reasoning Does and colleagues followed for stroke. `);
+    UI.button(b, t("Nouvelle enquête", "New case"), () => nouvelle(P.cas + 1), "btn primary");
+  }
+
+  function nouvelle(cas) {
+    P.cas = cas; P.essais = 1; pts = []; voirHyp = false; rng = DEFI.rng(7 + cas);
+    etape = 1; cH.set(false, true);
+    Object.values(Q2).forEach((q) => q.reset());
+    UI.$("#bilan").style.display = "none";
+    constat(); conclusion(); maj3(); ouvrir(1);
+  }
+
+  sT.set(P.t, true); seq();
+  nouvelle(0);
+  // mode « ouvert » (mesure de la hauteur) et démonstration (capture) : toutes les étapes, quelques mesures
+  function demo(o = {}) {
+    ouvrir(4); pts = (o.mesures || [0.8, 3, 20, 50, 80]).map((tt) => ({ t: tt, r: rapport(scen(), tt) * (1 + 0.02 * rng.gauss()) }));
+    voirHyp = !!o.hyp; cH.set(voirHyp, true); maj3();
+  }
+  if (UI.param("ouvert")) window.addEventListener("load", () => setTimeout(() => { demo({ hyp: true }); bilan(); }, 80));
+  window.__etat = (o) => { if (o.cas != null) nouvelle(o.cas); demo(o); };
+})();
+</script>
+</body>
+</html>

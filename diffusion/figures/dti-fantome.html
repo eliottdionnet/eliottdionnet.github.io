@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Diffusion tensor imaging of a synthetic phantom">Imagerie du tenseur de diffusion sur un fantôme synthétique</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #img { height: 250px; }
+  @media (max-width: 620px) { #img { height: 420px; } }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <div class="plot" id="img"></div>
+  <div class="legend" id="leg" style="margin-top:4px"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t, N = 96, NN = N * N;
+  const P = { dir: "x", b: 1000, snr: 40 };
+  // ------------------------------------------------------------ fantôme
+  // Par pixel : S0, direction principale e (ou null si isotrope), λ∥, λ⊥
+  const S0 = new Float32Array(NN), LP = new Float32Array(NN), LT = new Float32Array(NN), E = new Float32Array(3 * NN);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = (i + 0.5) / N * 2 - 1, y = 1 - (j + 0.5) / N * 2, r = Math.hypot(x, y), k = j * N + i;
+    if (r > 0.94) continue;
+    S0[k] = 0.8; LP[k] = 0.9; LT[k] = 0.8; E[3 * k] = 1;                                   // substance grise
+    if (r < 0.17) { S0[k] = 1; LP[k] = 3; LT[k] = 3; }                                      // LCR
+    else if (r > 0.40 && r < 0.62) { S0[k] = 0.7; LP[k] = 1.6; LT[k] = 0.35; E[3 * k] = -y / r; E[3 * k + 1] = x / r; }   // anneau, fibres tangentielles
+    else if (Math.hypot(Math.abs(x) - 0.78, y) < 0.105) { S0[k] = 0.7; LP[k] = 1.6; LT[k] = 0.35; E[3 * k] = 0; E[3 * k + 2] = 1; }   // fibres selon z
+  }
+  const rnd = DIFF.rng(99), BR = new Float32Array(16 * NN);
+  for (let i = 0; i < BR.length; i++) BR[i] = rnd.gauss();
+  const s = Math.SQRT1_2;
+  const DIRS = [[s, s, 0], [s, -s, 0], [s, 0, s], [s, 0, -s], [0, s, s], [0, s, -s]];
+  const GD = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1], d: [s, s, 0] };
+
+  // S = S0 · exp(−b gᵀDg), gᵀDg = λ⊥ + (λ∥ − λ⊥)(g·e)²      (eq-tenseur-signal)
+  function image(g, b, tir) {
+    const out = new Float32Array(NN), sg = 1 / P.snr;
+    for (let k = 0; k < NN; k++) {
+      if (!S0[k]) { out[k] = Math.hypot(sg * BR[2 * tir * NN + k], sg * BR[(2 * tir + 1) * NN + k]); continue; }
+      const c = g[0] * E[3 * k] + g[1] * E[3 * k + 1] + g[2] * E[3 * k + 2];
+      const v = S0[k] * DIFF.att(b, LT[k] + (LP[k] - LT[k]) * c * c);
+      out[k] = Math.hypot(v + sg * BR[2 * tir * NN + k], sg * BR[(2 * tir + 1) * NN + k]);
+    }
+    return out;
+  }
+  let DWI, MD, FA, RGB;
+  function calc() {
+    const b = Math.max(P.b, 50), I0 = image([0, 0, 0], 0, 0), I = DIRS.map((g, i) => image(g, b, i + 1));
+    DWI = image(GD[P.dir], P.b, 7);
+    MD = new Float32Array(NN); FA = new Float32Array(NN); RGB = new Uint8ClampedArray(4 * NN);
+    for (let k = 0; k < NN; k++) {
+      RGB[4 * k + 3] = 255;
+      if (I0[k] < 0.25) continue;
+      const A = I.map((im) => 1000 * Math.log(I0[k] / Math.max(im[k], 1e-4)) / b);       // ADC dans les 6 directions
+      const dxy = (A[0] - A[1]) / 2, dxz = (A[2] - A[3]) / 2, dyz = (A[4] - A[5]) / 2;
+      const a = A[0] + A[1], c = A[2] + A[3], d = A[4] + A[5];
+      const dxx = (a + c - d) / 2, dyy = (a + d - c) / 2, dzz = (c + d - a) / 2;
+      const md = (dxx + dyy + dzz) / 3, n2 = dxx * dxx + dyy * dyy + dzz * dzz + 2 * (dxy * dxy + dxz * dxz + dyz * dyz);
+      MD[k] = Math.max(0, md);
+      const fa = n2 > 0 ? Math.sqrt(Math.max(0, 1.5 * (n2 - 3 * md * md) / n2)) : 0;
+      FA[k] = Math.min(1, fa);
+      let v = [0.6, 0.5, 0.62];                                                        // vecteur propre principal par itérations
+      for (let q = 0; q < 14; q++) {
+        const w = [dxx * v[0] + dxy * v[1] + dxz * v[2], dxy * v[0] + dyy * v[1] + dyz * v[2], dxz * v[0] + dyz * v[1] + dzz * v[2]];
+        const nn = Math.hypot(w[0], w[1], w[2]) || 1; v = [w[0] / nn, w[1] / nn, w[2] / nn];
+      }
+      for (let q = 0; q < 3; q++) RGB[4 * k + q] = 255 * Math.min(1, 1.25 * FA[k] * Math.abs(v[q]));
+    }
+  }
+
+  const sB = UI.slider("#ctl", { label: t("Valeur de b", "b-value"), min: 0, max: 2500, step: 50, value: P.b, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.b = v; redraw(); } });
+  const sS = UI.slider("#ctl", { label: t("Signal sur bruit à b = 0", "SNR at b = 0"), min: 5, max: 200, log: true, round: (v) => Math.round(v), value: P.snr, fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.snr = v; redraw(); } });
+  const sg = UI.seg("#ctl", { label: t("Gradient de l'image de gauche", "Gradient of the left image"), value: "x",
+    options: [["x", "x  ↔"], ["y", "y  ↕"], ["d", "45°  ⤢"], ["z", t("z  (hors du plan)", "z  (through plane)")]], onChange: (v) => { P.dir = v; redraw(); } });
+
+  const off = document.createElement("canvas"); off.width = N; off.height = N;
+  const cv = UI.canvas("#img", (ctx, w, h) => {
+    const cols = w < 520 ? 2 : 4, rows = 4 / cols, g = 8, cw = (w - (cols - 1) * g) / cols, chh = (h - (rows - 1) * g) / rows;
+    const R = (i) => ({ x: (i % cols) * (cw + g), y: Math.floor(i / cols) * (chh + g), w: cw, h: chh });
+    const dr = (i, data, o, lab) => {
+      const r = R(i), rr = UI.image(ctx, data, N, N, { x: r.x, y: r.y + 18, w: r.w, h: r.h - 18 }, o);
+      UI.text(ctx, lab, rr.x + rr.w / 2, r.y + 8, { color: UI.css("--ink"), size: 12.5, weight: "600", align: "center" });
+      return rr;
+    };
+    dr(0, DWI, { lo: 0, hi: 0.8 }, t("Diffusion, gradient ", "Diffusion, gradient ") + (P.dir === "d" ? "45°" : P.dir));
+    dr(1, MD, { lo: 0, hi: 3.2 }, t("Diffusivité moyenne", "Mean diffusivity"));
+    dr(2, FA, { lo: 0, hi: 1 }, t("Anisotropie (FA)", "Anisotropy (FA)"));
+    const r = R(3), sc = Math.min(r.w, r.h - 18), dx = r.x + (r.w - sc) / 2;
+    off.getContext("2d").putImageData(new ImageData(RGB, N, N), 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(off, dx, r.y + 18, sc, sc);
+    UI.text(ctx, t("FA colorée par direction", "Direction-coloured FA"), r.x + r.w / 2, r.y + 8, { color: UI.css("--ink"), size: 12.5, weight: "600", align: "center" });
+  });
+
+  function redraw() {
+    calc(); cv.redraw();
+    const sw = (c) => `<span class="sw" style="background:${c}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("#e03030")}${t("fibres selon x", "fibres along x")}</span><span>${sw("#30c030")}${t("selon y", "along y")}</span><span>${sw("#3050e0")}${t("selon z", "along z")}</span>` +
+      `<span class="note">${t("cartes calculées à partir d'une image b = 0 et de six directions de gradient", "maps computed from one b = 0 image and six gradient directions")}</span>`;
+    // moyennes dans l'anneau et dans la substance grise
+    let fa1 = 0, n1 = 0, fa2 = 0, n2 = 0, md1 = 0, md2 = 0;
+    for (let k = 0; k < NN; k++) { if (!S0[k] || LP[k] === 3) continue; if (LP[k] > 1.5) { fa1 += FA[k]; md1 += MD[k]; n1++; } else { fa2 += FA[k]; md2 += MD[k]; n2++; } }
+    UI.$("#ro").innerHTML = t(
+      `Substance blanche : MD = <b>${UI.fmt(md1 / n1, 2)}</b>, FA = <b>${UI.fmt(fa1 / n1, 2)}</b> (valeurs vraies 0,77 et 0,75) · substance grise : MD = <b>${UI.fmt(md2 / n2, 2)}</b>, FA = <b>${UI.fmt(fa2 / n2, 2)}</b> (valeurs vraies 0,83 et 0,07)`,
+      `White matter: MD = <b>${UI.fmt(md1 / n1, 2)}</b>, FA = <b>${UI.fmt(fa1 / n1, 2)}</b> (true values 0.77 and 0.75) · gray matter: MD = <b>${UI.fmt(md2 / n2, 2)}</b>, FA = <b>${UI.fmt(fa2 / n2, 2)}</b> (true values 0.83 and 0.07)`);
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); sB.set(P.b, true); sS.set(P.snr, true); sg.set(P.dir, true); redraw(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="What K measures">Ce que mesure K</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pd { height: 260px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="controls" id="ctl2"></div>
+<div class="card">
+  <h4 data-en="Displacements during the measurement (40 ms), compared with the Gaussian of the same width">Déplacements pendant la mesure (40 ms), comparés à la gaussienne de même largeur</h4>
+  <div class="plot" id="pd"></div>
+  <div class="legend" id="leg"></div>
+  <div class="readout" id="ro1"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèle
+  // Déplacements selon le gradient pendant T = 40 ms, lobes brefs.
+  //  libre : une gaussienne de variance 2⟨D⟩T, signal e^{−b⟨D⟩}, K = 0
+  //  deux  : f gaussienne(2 D_lent T) + (1 − f) gaussienne(2 D_rapide T), signal f e^{−bD_l} + (1−f) e^{−bD_r},
+  //          K = 3 Var(D)/⟨D⟩² (éq. eq-r-k-compartiments)
+  //  pore  : pore fermé aux temps longs : déplacement = différence de deux positions uniformes sur [0, a],
+  //          répartition en triangle sur [−a, a], variance a²/6, signal [sin(qa/2)/(qa/2)]², K = −0,6.
+  //          a est choisi pour que la variance soit la même que les autres : a²/6 = 2⟨D⟩T.
+  // b en ms/µm² (1 ms/µm² = 1000 s/mm²), q² = b/T.
+  const T = 40;
+  const P = { voxel: "deux", f: 0.5, dl: 0.3, dr: 1.5 };
+  const g = (x, s2) => Math.exp(-x * x / (2 * s2)) / Math.sqrt(2 * Math.PI * s2);
+  const moy = () => (P.voxel === "deux" ? P.f * P.dl + (1 - P.f) * P.dr : P.f * P.dl + (1 - P.f) * P.dr);
+  const kurt = () => {
+    if (P.voxel === "libre") return 0;
+    if (P.voxel === "pore") return -0.6;
+    const m = moy(), v = P.f * (P.dl - m) ** 2 + (1 - P.f) * (P.dr - m) ** 2;
+    return 3 * v / (m * m);
+  };
+  const aPore = () => Math.sqrt(12 * moy() * T);
+  function dens(x) {
+    const m = moy();
+    if (P.voxel === "libre") return g(x, 2 * m * T);
+    if (P.voxel === "pore") { const a = aPore(); return Math.abs(x) < a ? (a - Math.abs(x)) / (a * a) : 0; }
+    return P.f * g(x, 2 * P.dl * T) + (1 - P.f) * g(x, 2 * P.dr * T);
+  }
+  const COUL = { libre: "--t-lcr", deux: "--c-rouge", pore: "--c-violet", lent: "--c-violet", rapide: "--t-sb", plus: "--t-sg", moins: "--neg" };
+  const c = (k) => UI.css(COUL[k]);
+
+  // ------------------------------------------------------------- contrôles
+  const sV = UI.seg("#ctl", { label: t("Contenu du voxel", "Voxel content"), options: [["libre", t("Une eau libre", "One free water")], ["deux", t("Deux compartiments", "Two compartments")], ["pore", t("Un pore fermé", "One closed pore")]], value: P.voxel, onChange: (v) => { P.voxel = v; maj(); } });
+  const sF = UI.slider("#ctl2", { label: t("Fraction d'eau lente", "Slow water fraction"), min: 0.05, max: 0.95, step: 0.05, value: P.f, fmt: (v) => UI.fmt(100 * v, 0) + " %", onInput: (v) => { P.f = v; maj(); } });
+  const sL = UI.slider("#ctl2", { label: t("D lent", "Slow D"), min: 0.1, max: 1.5, step: 0.05, value: P.dl, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.dl = Math.min(v, P.dr); maj(); } });
+  const sR = UI.slider("#ctl2", { label: t("D rapide", "Fast D"), min: 0.3, max: 3, step: 0.05, value: P.dr, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.dr = Math.max(v, P.dl); maj(); } });
+
+  // ------------------------------------------------------------- répartitions
+  const cd = UI.canvas("#pd", (ctx, w, h) => {
+    const m = moy(), s = Math.sqrt(2 * m * T), xm = 4 * s, col = c(P.voxel);
+    const ref = (x) => g(x, 2 * m * T), pic = Math.max(dens(0), ref(0));
+    pd.x = { min: -xm, max: xm, label: t("déplacement Δx selon le gradient (µm)", "displacement Δx along the gradient (µm)") };
+    pd.y = { min: 0, max: pic * 1.22, fmt: () => "", ticks: [0], label: t("proportion", "proportion") };
+    pd.frame(ctx, w, h);
+    // zones où la vraie répartition dépasse (vert) ou manque (rouge) par rapport à la gaussienne
+    if (P.voxel !== "libre") {
+      const n = 240, xs = [], lo = [], hi = [];
+      for (let i = 0; i <= n; i++) xs.push(-xm + 2 * xm * i / n);
+      const zone = (signe, coul) => {
+        const y0 = [], y1 = [];
+        xs.forEach((x) => { const a = dens(x), b = ref(x), ok = signe > 0 ? a > b : a < b; y0.push(Math.max(ok ? Math.min(a, b) : b, pd.y.min)); y1.push(Math.max(ok ? Math.max(a, b) : b, pd.y.min)); });
+        pd.area(xs, y0, y1, coul, 0.3);
+      };
+      zone(1, c("plus")); zone(-1, c("moins"));
+    }
+    if (P.voxel === "deux") {
+      pd.func((x) => P.f * g(x, 2 * P.dl * T), { color: c("lent"), width: 1.4, dash: [2, 3] });
+      pd.func((x) => (1 - P.f) * g(x, 2 * P.dr * T), { color: c("rapide"), width: 1.4, dash: [2, 3] });
+    }
+    pd.func(ref, { color: UI.css("--ink2"), width: 1.5, dash: [6, 4] });
+    pd.func((x) => Math.max(dens(x), pd.y.min * 0.5), { color: col, width: 2.6, n: 400 });
+    // annotations
+    const lab = (x, y, s, coul, o = {}) => pd.label(x, y, s, Object.assign({ align: "center", color: coul, size: 11, weight: "600" }, o));
+    const pos = c("plus"), neg = c("moins");
+    if (P.voxel === "deux" && kurt() > 0.05) {
+      lab(0, dens(0), t("plus de petits déplacements", "more small displacements"), pos, { dy: -12 });
+      [-1, 1].forEach((sg) => {
+        lab(sg * 1.4 * s, ref(1.4 * s), t("moins de moyens", "fewer medium ones"), neg, { dy: -14, align: sg < 0 ? "right" : "left" });
+        lab(sg * 2.9 * s, Math.max(dens(2.9 * s), pd.y.min), t("plus de grands", "more large ones"), pos, { dy: -30, align: sg < 0 ? "left" : "right" });
+      });
+    } else if (P.voxel === "pore") {
+      const a = aPore();
+      pd.vline(a, { color: col, dash: [2, 3], width: 1 }); pd.vline(-a, { color: col, dash: [2, 3], width: 1 });
+      [-1, 1].forEach((sg) => lab(sg * a, Math.max(ref(a), pd.y.min), t("rien au-delà de a", "nothing beyond a"), neg, { dy: -16, align: sg < 0 ? "right" : "left", dx: sg * 4 }));
+      [-1, 1].forEach((sg) => lab(sg * 1.75 * s, dens(1.75 * s), t("plus de moyens", "more medium ones"), pos, { dy: -14, align: sg < 0 ? "right" : "left" }));
+    } else {
+      lab(0, dens(0), t("exactement la gaussienne", "exactly the Gaussian"), col, { dy: -12 });
+    }
+  });
+  const pd = new UI.Plot(cd, { x: { min: -30, max: 30 }, y: { min: 0, max: 1 }, pad: { l: 30, r: 12, t: 10, b: 36 } });
+
+  // ------------------------------------------------------------- textes
+  function legende() {
+    const sw = (col, o = "") => `<span class="sw" style="background:${col};${o}"></span>`;
+    let s = `<span>${sw(c(P.voxel))}${t("répartition réelle", "actual distribution")}</span><span>${sw(UI.css("--ink2"), "opacity:.65")}${t("gaussienne de même largeur", "Gaussian of the same width")}</span>`;
+    if (P.voxel === "deux") s += `<span>${sw(c("lent"))}${t("eau lente", "slow water")}</span><span>${sw(c("rapide"))}${t("eau rapide", "fast water")}</span>`;
+    if (P.voxel !== "libre") s += `<span>${sw(c("plus"), "opacity:.5")}${t("en trop", "in excess")}</span><span>${sw(c("moins"), "opacity:.5")}${t("en moins", "missing")}</span>`;
+    UI.$("#leg").innerHTML = s;
+  }
+  UI.onTheme(legende);
+  function lire() {
+    const m = moy(), K = kurt();
+    UI.$("#ro1").innerHTML = P.voxel === "deux"
+      ? t(`⟨D⟩ = ${UI.fmt(m, 2)} µm²/ms · K = 3 Var(D)/⟨D⟩² = <b>${UI.fmt(K, 2)}</b>`, `⟨D⟩ = ${UI.fmt(m, 2)} µm²/ms · K = 3 Var(D)/⟨D⟩² = <b>${UI.fmt(K, 2)}</b>`)
+      : P.voxel === "pore" ? t(`Taille du pore a = ${UI.fmt(aPore(), 0)} µm · K = <b>−0,6</b>`, `Pore size a = ${UI.fmt(aPore(), 0)} µm · K = <b>−0.6</b>`)
+      : t(`D = ${UI.fmt(m, 2)} µm²/ms · K = <b>0</b>`, `D = ${UI.fmt(m, 2)} µm²/ms · K = <b>0</b>`);
+    const TX = {
+      libre: [t("K = 0", "K = 0"), t("Une seule eau libre : les déplacements suivent exactement la gaussienne. Rien en trop, rien en moins : K = 0.", "A single free water: displacements follow the Gaussian exactly. Nothing in excess, nothing missing: K = 0.")],
+      deux: [t("K > 0", "K > 0"), t("Chaque compartiment, pris seul, est une gaussienne (pointillés). Mais l'eau lente forme un pic étroit et l'eau rapide des ailes larges : leur somme est plus pointue et a des queues plus lourdes que la gaussienne de même largeur (vert), avec moins de déplacements moyens (bleu). C'est cet écart que mesure K.", "Each compartment alone is a Gaussian (dotted). But slow water forms a narrow peak and fast water wide wings: their sum is more peaked and has heavier tails than the Gaussian of the same width (green), with fewer medium displacements (blue). K measures this difference.")],
+      pore: [t("K < 0", "K < 0"), t("Dans un pore fermé, aucune molécule ne va plus loin que la taille du pore : les queues sont coupées (bleu) et K est négatif.", "In a closed pore, no molecule goes further than the pore size: the tails are cut off (blue) and K is negative.")],
+    }[P.voxel];
+    UI.$("#story").innerHTML = `<span class="step">${TX[0]}</span>${TX[1]}`;
+  }
+  function maj() {
+    [sF, sL, sR].forEach((s) => { s.el.style.display = P.voxel === "deux" ? "" : "none"; });
+    sL.set(P.dl, true); sR.set(P.dr, true);
+    cd.redraw(); legende(); lire();
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sV.set(P.voxel, true); sF.set(P.f, true); sL.set(P.dl, true); sR.set(P.dr, true); maj(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Mystery shape">Forme mystère</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 300px; } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Measured echo attenuation of an unknown sample (long Δ, brief pulses)">Atténuation mesurée sur un échantillon inconnu (Δ long, impulsions brèves)</h4>
+  <div class="plot" id="pf"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div id="q1"></div>
+<div id="q2"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Aux temps longs, E(q) = |ρ̃(q)|² (éq. eq-r-forme). Premier zéro en q/2π = 1/a (parois), 1,2197/d (cylindre), 1,4303/d (sphère).
+  const PREMIER = { plans: 1, cyl: 3.8317 / Math.PI, sph: 4.4934 / Math.PI };
+  const NOM = { plans: t("deux parois", "two walls"), cyl: t("cylindre", "cylinder"), sph: t("sphère", "sphere") };
+  const P = { graine: +(UI.param("graine") || 2), q: 0.05 };
+  let ech, points = [], marques = [], revele = false;
+
+  function nouvelEchantillon() {
+    const r = DEFI.rng(P.graine * 5413 + 3);
+    const formes = ["plans", "cyl", "sph"];
+    ech = { geom: formes[Math.floor(r() * 3)], taille: Math.round(r.entre(6, 14) * 10) / 10 };
+    const b = DEFI.rng(P.graine * 97 + 1);
+    points = [];
+    for (let k = 1; k <= 180; k++) {
+      const qq = k * 0.0025, e = RES.eForme(ech.geom, 2 * Math.PI * qq, ech.taille);
+      points.push({ q: qq, E: Math.max(e * (1 + 0.02 * b.gauss()) + 3e-5 * Math.abs(b.gauss()), 2e-6) });
+    }
+    marques = []; revele = false;
+    if (qForme) { qForme.reset(); qTaille.reset(); sol.fermer(); }
+    maj();
+  }
+  const proche = (qq) => points.reduce((m, p) => (Math.abs(p.q - qq) < Math.abs(m.q - qq) ? p : m), points[0]);
+
+  // ------------------------------------------------------------- contrôles
+  const sQ = UI.slider("#ctl", { label: t("Curseur q/2π", "Cursor q/2π"), min: 0.0025, max: 0.45, step: 0.0005, value: P.q, unit: "µm⁻¹", fmt: (v) => UI.fmt(v, 4), onInput: (v) => { P.q = v; maj(); } });
+  UI.button("#ctl", t("Marquer un creux au curseur", "Mark a dip at the cursor"), () => { if (marques.length < 4) { marques.push(proche(P.q).q); marques.sort((u, v) => u - v); maj(); } }, "btn primary");
+  UI.button("#ctl", t("Effacer les marques", "Clear the marks"), () => { marques = []; maj(); });
+  UI.button("#ctl", t("Nouvel échantillon", "New sample"), () => { P.graine++; nouvelEchantillon(); });
+
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    pl.x = { min: 0, max: 0.45, label: "q/2π (µm⁻¹)" };
+    pl.y = { min: 1e-5, max: 1.3, log: true, label: "E = S/S₀" };
+    pl.frame(ctx, w, h);
+    if (revele) {
+      pl.func((x) => RES.eForme(ech.geom, 2 * Math.PI * x, ech.taille), { color: UI.css("--t-lcr"), width: 1.8, n: 900 });
+      const z = { plans: [Math.PI, 2 * Math.PI, 3 * Math.PI].map((v) => v * 2), cyl: [3.8317, 7.0156, 10.1735].map((v) => v * 2), sph: [4.4934, 7.7253, 10.9041].map((v) => v * 2) }[ech.geom];
+      z.forEach((v) => pl.vline(v / (2 * Math.PI * ech.taille), { color: UI.css("--t-lcr"), dash: [2, 3], width: 1 }));
+    }
+    marques.forEach((m, i) => pl.vline(m, { color: UI.css("--t-sb"), width: 1.6, label: "z" + (i + 1), labelDy: 12 * i }));
+    points.forEach((p) => pl.dot(p.q, p.E, { color: UI.css("--ink"), r: 1.8 }));
+    pl.vline(P.q, { color: UI.css("--accent"), width: 1.2, dash: [4, 3] });
+  });
+  const pl = new UI.Plot(cf, { x: { min: 0, max: 0.45 }, y: { min: 1e-4, max: 1.3, log: true }, pad: { l: 52, r: 12, t: 10, b: 36 } });
+
+  // --------------------------------------------------------------- questions
+  const qForme = DEFI.choix("#q1", {
+    question: t("<b>① Quelle est la forme des compartiments ?</b> Indice : comparez les positions des creux successifs.", "<b>① What is the shape of the compartments?</b> Hint: compare the positions of successive dips."),
+    options: [["plans", t("deux parois", "two walls")], ["cyl", t("cylindres (vus en travers)", "cylinders (seen across)")], ["sph", t("sphères", "spheres")]],
+    bonne: undefined,
+    onChoix: (v) => {
+      const ok = v === ech.geom, fb = qForme.el.querySelector(".defi-fb");
+      fb.className = "defi-fb " + (ok ? "ok" : "ko");
+      fb.innerHTML = ok ? t("✓ Oui. Le rapport des deux premiers zéros vaut 2 pour des parois, 1,83 pour un cylindre et 1,72 pour une sphère.", "✓ Yes. The ratio of the first two zeros is 2 for walls, 1.83 for a cylinder and 1.72 for a sphere.")
+                        : t("✗ Non. Marquez les deux premiers creux et regardez leur rapport (affiché sous le graphe) : 2 pour des parois, 1,83 pour un cylindre, 1,72 pour une sphère.", "✗ No. Mark the first two dips and look at their ratio (shown below the plot): 2 for walls, 1.83 for a cylinder, 1.72 for a sphere.");
+      etapes();
+    },
+  });
+  const qTaille = DEFI.reponse("#q2", { label: t("<b>② Quelle est leur taille ?</b> (distance a pour des parois, diamètre pour un cylindre ou une sphère)", "<b>② What is their size?</b> (spacing a for walls, diameter for a cylinder or a sphere)"), unit: "µm",
+    verifier: (v) => {
+      const e = DEFI.ecart(v, ech.taille);
+      if (e <= 6) return { ok: true, msg: t(`Oui : ${UI.fmt(ech.taille, 1)} µm. Une simple lecture du premier zéro, sans aucun ajustement.`, `Yes: ${UI.fmt(ech.taille, 1)} µm. A simple reading of the first zero, with no fit at all.`) };
+      return { ok: false, msg: t(`Écart de ${e} %. Le premier zéro est en qa/2 = π pour des parois (a = 1/(q/2π)), en qR = 3,832 pour un cylindre et en qR = 4,493 pour une sphère, avec R le rayon. Vérifiez que vous utilisez le bon creux et la bonne forme.`,
+        `${e}% off. The first zero is at qa/2 = π for walls (a = 1/(q/2π)), at qR = 3.832 for a cylinder and at qR = 4.493 for a sphere, with R the radius. Check that you use the right dip and the right shape.`) };
+    }, onVerifie: () => etapes() });
+  const sol = DEFI.solution("#sol", () => {
+    const z1 = PREMIER[ech.geom] / ech.taille;
+    return t(`C'est un échantillon de <b>${NOM[ech.geom]}</b> de ${UI.fmt(ech.taille, 1)} µm. Le premier zéro est à q/2π = ${UI.fmt(z1, 4)} µm⁻¹ (traits bleus). Méthode : 1) repérer les deux premiers creux ; 2) leur rapport donne la forme (2 ; 1,83 ; 1,72) ; 3) la position du premier donne la taille : a = 1/(q/2π) pour des parois, d = 1,22/(q/2π) pour un cylindre, d = 1,43/(q/2π) pour une sphère. Les creux ne descendent pas jusqu'à zéro à cause du bruit de mesure, et des points de mesure espacés de 0,0025 µm⁻¹ peuvent tomber à côté du zéro exact.`,
+             `This is a sample of <b>${NOM[ech.geom]}s</b> of ${UI.fmt(ech.taille, 1)} µm. The first zero is at q/2π = ${UI.fmt(z1, 4)} µm⁻¹ (blue lines). Method: 1) locate the first two dips; 2) their ratio gives the shape (2; 1.83; 1.72); 3) the position of the first gives the size: a = 1/(q/2π) for walls, d = 1.22/(q/2π) for a cylinder, d = 1.43/(q/2π) for a sphere. The dips do not go all the way to zero because of measurement noise, and measurement points 0.0025 µm⁻¹ apart can miss the exact zero.`);
+  }, () => { revele = true; maj(); });
+
+  function legende() {
+    const sw = (v) => `<span class="sw" style="background:${UI.css(v)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("--ink")}${t("mesures", "measurements")}</span><span>${sw("--accent")}${t("curseur", "cursor")}</span><span>${sw("--t-sb")}${t("vos marques z1, z2…", "your marks z1, z2…")}</span>` + (revele ? `<span>${sw("--t-lcr")}${t("forme vraie et ses zéros", "true shape and its zeros")}</span>` : "");
+  }
+  UI.onTheme(legende);
+  function etapes() {
+    const e = [t("① Repérer les creux", "① Locate the dips"), t("② Leur rapport → la forme", "② Their ratio → the shape"), t("③ Le premier → la taille", "③ The first → the size")];
+    const cur = marques.length < 2 ? 0 : (qForme && qForme.valeur === ech.geom) ? 2 : 1;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+  function maj() {
+    const p = proche(P.q);
+    let ro = t(`Curseur : q/2π = <b>${UI.fmt(p.q, 4)} µm⁻¹</b>, E = ${p.E < 0.01 ? p.E.toExponential(1).replace(".", UI.lang === "en" ? "." : ",") : UI.fmt(p.E, 3)}`, `Cursor: q/2π = <b>${UI.fmt(p.q, 4)} µm⁻¹</b>, E = ${p.E < 0.01 ? p.E.toExponential(1) : UI.fmt(p.E, 3)}`);
+    if (marques.length) ro += " · " + t("marques", "marks") + " : " + marques.map((m, i) => "z" + (i + 1) + " = " + UI.fmt(m, 4)).join(", ");
+    if (marques.length >= 2) ro += " · " + t("rapport", "ratio") + " z2/z1 = <b>" + UI.fmt(marques[1] / marques[0], 2) + "</b>";
+    UI.$("#ro").innerHTML = ro;
+    cf.redraw(); legende(); etapes();
+  }
+  nouvelEchantillon();
+  window.__etat = (o) => { if (o.q) { P.q = o.q; sQ.set(o.q, true); } (o.marques || []).forEach((m) => marques.push(m)); maj(); };
+})();
+</script>
+</body>
+</html>

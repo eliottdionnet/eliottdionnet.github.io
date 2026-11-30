@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="The singing class">La classe qui chante</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pc { height: 250px; } #pv { height: 190px; } #pb { height: 190px; }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="defi-etapes" id="etapes"></div>
+<div class="card">
+  <h4 data-en="The class seen from above: each student is a water molecule, their needle is the note they sing">La classe vue de dessus : chaque élève est une molécule d'eau, son aiguille indique où il en est dans son chant (sa phase)</h4>
+  <div class="plot" id="pc"></div>
+</div>
+<div class="grid2" style="margin-top:10px">
+  <div class="card">
+    <h4 data-en="Volume of the choir over time">Volume du chœur au cours du temps</h4>
+    <div class="plot" id="pv"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Result for the three rooms">Résultat pour les trois salles</h4>
+    <div class="plot" id="pb"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèle
+  // Une salle de 24 × 12 (unités arbitraires) ; les élèves font une marche au hasard et ne traversent
+  // ni les murs ni les tables (tables rondes sur une grille de pas 3). C'est exactement la diffusion
+  // de l'eau entre des cellules : les tables sont les cellules, les allées l'espace entre elles.
+  // Chronologie (secondes de la simulation) :
+  //   0–1 : sans gradient, tout le monde chante la même note (mesure de S₀)
+  //   1–2 : 1er lobe, chacun décale sa note selon sa position x
+  //   2–4 : pause, les élèves se promènent
+  //   4–5 : 2e lobe, chacun décale sa note dans l'autre sens selon sa nouvelle position
+  //   5–6 : on écoute : le chœur est d'autant moins juste que les élèves ont bougé
+  const W = 24, H = 12, PAS = 3, DT = 0.01, SIG = 0.07, K = 1.45, TMAX = 6, N = 400, NV = 30;
+  const SALLES = {
+    vide: { nom: t("Salle vide", "Empty room"), court: t("salle vide", "empty room"), dans: t("Dans la salle vide", "In the empty room"), r: 0, eau: t("eau libre", "free water") },
+    tables: { nom: t("Salle avec tables", "Room with tables"), court: t("avec tables", "with tables"), dans: t("Dans la salle avec tables", "In the room with tables"), r: 0.95, eau: t("tissu sain", "healthy tissue") },
+    pleine: { nom: t("Salle encombrée (AVC)", "Cluttered room (stroke)"), court: t("encombrée", "cluttered"), dans: t("Dans la salle encombrée", "In the cluttered room"), r: 1.32, eau: t("AVC : cellules gonflées", "stroke: swollen cells") },
+  };
+  const CLES = ["vide", "tables", "pleine"];
+  const P = { salle: UI.param("salle") && SALLES[UI.param("salle")] ? UI.param("salle") : "tables", tt: 0, son: false };
+  const g = (tt) => (tt >= 1 && tt < 2 ? 1 : tt >= 4 && tt < 5 ? -1 : 0);   // gradient effectif
+
+  function libre(x, y, r) {
+    if (x < 0 || x > W || y < 0 || y > H) return false;
+    if (r <= 0) return true;
+    const cx = Math.floor(x / PAS) * PAS + PAS / 2, cy = Math.floor(y / PAS) * PAS + PAS / 2;
+    return (x - cx) ** 2 + (y - cy) ** 2 > r * r;
+  }
+  function simuler(cle) {
+    const r = SALLES[cle].r, rnd = DEFI.rng(77), nPas = Math.round(TMAX / DT);
+    const x = new Float64Array(N), y = new Float64Array(N), ph = new Float64Array(N);
+    for (let i = 0; i < N; i++) { do { x[i] = rnd() * W; y[i] = rnd() * H; } while (!libre(x[i], y[i], r)); }
+    const hx = new Float32Array((nPas + 1) * NV), hy = new Float32Array((nPas + 1) * NV), hph = new Float32Array((nPas + 1) * NV), vol = new Float32Array(nPas + 1);
+    const enreg = (k) => {
+      let cr = 0, ci = 0;
+      for (let i = 0; i < N; i++) { cr += Math.cos(ph[i]); ci += Math.sin(ph[i]); }
+      vol[k] = Math.hypot(cr, ci) / N;
+      for (let i = 0; i < NV; i++) { hx[k * NV + i] = x[i]; hy[k * NV + i] = y[i]; hph[k * NV + i] = ph[i]; }
+    };
+    enreg(0);
+    for (let k = 1; k <= nPas; k++) {
+      const gg = g((k - 0.5) * DT);
+      for (let i = 0; i < N; i++) {
+        ph[i] += K * gg * (x[i] - W / 2) * DT;
+        const nx = x[i] + SIG * rnd.gauss(), ny = y[i] + SIG * rnd.gauss();
+        if (libre(nx, ny, r)) { x[i] = nx; y[i] = ny; }
+      }
+      enreg(k);
+    }
+    return { hx, hy, hph, vol, E: vol[nPas] };
+  }
+  const SIM = {}; CLES.forEach((k) => (SIM[k] = simuler(k)));
+  // ADC relatif : ln(S₀/S) comparé à la salle vide (même « b » pour les trois salles)
+  const adcRel = (k) => Math.log(1 / SIM[k].E) / Math.log(1 / SIM.vide.E);
+  const idx = () => Math.min(Math.round(TMAX / DT), Math.max(0, Math.round(P.tt / DT)));
+  const ETAPES = [[0, t("① Tous la même note : S₀", "① All the same note: S₀")], [1, t("② Lobe 1 : note selon la place", "② Lobe 1: note by position")],
+    [2, t("③ Pause : on se promène", "③ Break: wander around")], [4, t("④ Lobe 2 : note inversée", "④ Lobe 2: note corrected")], [5, t("⑤ On écoute : S", "⑤ Listen: S")]];
+  const etape = () => { let e = 0; ETAPES.forEach(([d], i) => { if (P.tt >= d) e = i; }); return e; };
+
+  // ------------------------------------------------------------- contrôles
+  const sS = UI.seg("#ctl", { label: t("La salle", "The room"), value: P.salle, options: CLES.map((k) => [k, SALLES[k].nom]),
+    onChange: (v) => { P.salle = v; recommencer(); } });
+  const bx = UI.el("div", { style: "display:flex;gap:6px;align-items:flex-end" }); UI.$("#ctl").appendChild(bx);
+  const anim = new UI.Anim((dt) => {
+    P.tt = Math.min(TMAX, P.tt + dt * TMAX / 9);   // toute la chronologie en 9 s
+    sT.set(P.tt, true); majTout(); son();
+    if (P.tt >= TMAX) { arreterSon(); return false; }
+    return true;
+  });
+  anim.onChange = null;
+  const bL = UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => recommencer(), "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps", "Time"), min: 0, max: TMAX, step: 0.01, value: 0, unit: "s", fmt: (v) => UI.fmt(v, 1),
+    onInput: (v) => { anim.pause(); arreterSon(); P.tt = v; majTout(); } });
+  const cSon = UI.check("#ctl", { label: t("🔊 entendre le chœur (pendant la lecture)", "🔊 hear the choir (during playback)"), value: false, onChange: (v) => { P.son = v; if (!v) arreterSon(); } });
+  function recommencer() { anim.pause(); arreterSon(); P.tt = 0; sT.set(0, true); majTout(); }
+
+  // ------------------------------------------------------------------ le son
+  // Les 30 élèves affichés chantent une sinusoïde ; pendant un lobe, leur fréquence est décalée en
+  // proportion de leur position. Les phases s'accumulent donc vraiment dans l'oscillateur : après le
+  // 2e lobe, tous chantent de nouveau la même note, mais déphasés, et le chœur sonne plus faiblement.
+  let actx = null, oscs = [], gainTot = null;
+  function son() {
+    if (!P.son || !anim.playing) return;
+    const S = SIM[P.salle], k = idx(), gg = g(P.tt);
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      gainTot = actx.createGain(); gainTot.gain.value = 0.5 / NV; gainTot.connect(actx.destination);
+      for (let i = 0; i < NV; i++) { const o = actx.createOscillator(); o.type = "sine"; o.frequency.value = 330; o.connect(gainTot); o.start(); oscs.push(o); }
+    }
+    const vitesse = TMAX / 9;   // secondes de simulation par seconde réelle
+    for (let i = 0; i < NV; i++) {
+      const df = K * gg * (S.hx[k * NV + i] - W / 2) * vitesse / (2 * Math.PI);
+      oscs[i].frequency.setTargetAtTime(330 + df, actx.currentTime, 0.01);
+    }
+  }
+  function arreterSon() { if (actx) { actx.close(); actx = null; oscs = []; } }
+
+  // ------------------------------------------------------------------ la salle
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    const S = SIM[P.salle], k = idx(), r = SALLES[P.salle].r, gg = g(P.tt);
+    const top = 26, sc = Math.min((w - 16) / W, (h - top - 8) / H), ox = (w - W * sc) / 2, oy = top;
+    const X = (x) => ox + x * sc, Y = (y) => oy + y * sc;
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(0, 0, w, h);
+    // bande « grave ← → aigu » pendant les lobes
+    if (gg !== 0) {
+      for (let px = 0; px < W * sc; px += 2) {
+        const v = gg * (px / (W * sc) - 0.5) * 2;
+        ctx.fillStyle = v >= 0 ? UI.css("--pos") : UI.css("--neg"); ctx.globalAlpha = 0.1 + 0.3 * Math.abs(v);
+        ctx.fillRect(ox + px, top - 12, 2, 8);
+      }
+      ctx.globalAlpha = 1;
+      UI.text(ctx, gg > 0 ? t("plus grave", "lower") : t("plus aigu", "higher"), ox, top - 20, { size: 10.5, color: UI.css("--ink2") });
+      UI.text(ctx, gg > 0 ? t("plus aigu", "higher") : t("plus grave", "lower"), ox + W * sc, top - 20, { size: 10.5, color: UI.css("--ink2"), align: "right" });
+      UI.text(ctx, gg > 0 ? t("lobe 1 : chacun décale sa note selon sa place", "lobe 1: each shifts their note by position") : t("lobe 2 : chacun décale sa note dans l'autre sens", "lobe 2: each shifts their note the other way"), ox + W * sc / 2, top - 20, { size: 10.5, color: UI.css("--ink"), align: "center" });
+    } else UI.text(ctx, P.tt < 1 ? t("tout le monde chante la même note", "everyone sings the same note") : P.tt < 4 ? t("pause : les élèves se promènent, les notes ne changent pas", "break: students wander, notes do not change") : t("tous chantent la même note… mais pas en même temps", "everyone sings the same note… but not in step"),
+      ox + W * sc / 2, top - 16, { size: 10.5, color: UI.css("--muted"), align: "center" });
+    // salle et tables
+    ctx.fillStyle = UI.css("--wash"); ctx.fillRect(X(0), Y(0), W * sc, H * sc);
+    ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 3; ctx.strokeRect(X(0), Y(0), W * sc, H * sc);
+    if (r > 0) {
+      ctx.fillStyle = UI.css("--grid"); ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1.2;
+      for (let i = 0; i < W / PAS; i++) for (let j = 0; j < H / PAS; j++) { ctx.beginPath(); ctx.arc(X(i * PAS + PAS / 2), Y(j * PAS + PAS / 2), r * sc, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+    }
+    // élèves et leur aiguille (la phase : où chacun en est dans son chant)
+    const lg = Math.max(8, Math.min(13, sc * 0.9));
+    for (let i = 0; i < NV; i++) {
+      const x = X(S.hx[k * NV + i]), y = Y(S.hy[k * NV + i]), a = S.hph[k * NV + i], col = i === 0 ? UI.css("--t-sb") : UI.css("--t-lcr");
+      UI.arrow(ctx, x, y, x + lg * Math.cos(a), y - lg * Math.sin(a), col, i === 0 ? 2.2 : 1.5, 4);
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, i === 0 ? 3.6 : 2.8, 0, 2 * Math.PI); ctx.fill();
+    }
+  });
+
+  // ------------------------------------------------------- volume dans le temps
+  const cv = UI.canvas("#pv", (ctx, w, h) => {
+    const S = SIM[P.salle], k = idx();
+    pv.x = { min: 0, max: TMAX, ticks: [0, 1, 2, 4, 5, 6], label: t("temps (s)", "time (s)") };
+    pv.y = { min: 0, max: 1.1, ticks: [0, 0.5, 1], label: t("volume", "volume") };
+    pv.frame(ctx, w, h);
+    pv.area([1, 2], [0, 0], [1.1, 1.1], UI.css("--c-violet"), 0.12);
+    pv.area([4, 5], [0, 0], [1.1, 1.1], UI.css("--c-violet"), 0.12);
+    pv.hline(1, { color: UI.css("--muted"), dash: [4, 4], width: 1, label: "S₀", labelDy: -6 });
+    const xs = [], ys = [];
+    for (let j = 0; j <= k; j += 2) { xs.push(j * DT); ys.push(S.vol[j]); }
+    pv.line(xs, ys, { color: UI.css("--t-lcr"), width: 2.4 });
+    if (P.tt >= 5) pv.dot(TMAX, S.E, { color: UI.css("--t-lcr"), r: 5, label: "S = " + UI.fmt(S.E, 2), dx: -60, dy: -10 });
+  });
+  const pv = new UI.Plot(cv, { x: { min: 0, max: TMAX }, y: { min: 0, max: 1.1 }, pad: { l: 40, r: 12, t: 8, b: 34 } });
+
+  // ------------------------------------------------------- comparaison des salles
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const L = 96, R = w - 44, n = CLES.length, bh = (h - 30) / (2 * n + 1);
+    UI.text(ctx, "S / S₀", L, 10, { size: 11, color: UI.css("--ink2"), weight: "600" });
+    UI.text(ctx, t("ADC (salle vide = 1)", "ADC (empty room = 1)"), L, 12 + (n + 0.5) * bh + 6, { size: 11, color: UI.css("--ink2"), weight: "600" });
+    const barre = (i, v, k, y0) => {
+      const y = y0 + i * bh, on = k === P.salle;
+      UI.text(ctx, SALLES[k].court, L - 6, y + bh / 2, { align: "right", size: 11, color: on ? UI.css("--ink") : UI.css("--ink2"), weight: on ? "600" : "" });
+      ctx.fillStyle = UI.css("--t-lcr"); ctx.globalAlpha = on ? 1 : 0.35; ctx.fillRect(L, y + 2, (R - L) * Math.min(v, 1), bh - 4); ctx.globalAlpha = 1;
+      UI.text(ctx, UI.fmt(v, 2), L + (R - L) * Math.min(v, 1) + 4, y + bh / 2, { size: 11, color: UI.css("--ink"), weight: on ? "600" : "" });
+    };
+    CLES.forEach((k, i) => barre(i, SIM[k].E, k, 18));
+    CLES.forEach((k, i) => barre(i, adcRel(k), k, 24 + (n + 1) * bh));
+  });
+
+  // ------------------------------------------------------------------- récit
+  function recit() {
+    const e = etape(), S = SIM[P.salle], sal = SALLES[P.salle];
+    const txt = [
+      t("Les yeux bandés, on n'entend que la classe entière. D'abord sans gradient : tout le monde chante la même note, les aiguilles sont alignées et le chœur sonne fort. Ce volume, c'est S₀ ; il dépend du nombre d'élèves, pas de leurs mouvements.",
+        "Blindfolded, we only hear the whole class. First without gradient: everyone sings the same note, the needles are aligned and the choir sounds loud. This volume is S₀; it depends on the number of students, not on their motion."),
+      t("Premier lobe de gradient : chaque élève décale sa note selon l'endroit où il se trouve, plus grave à gauche, plus aiguë à droite. Les aiguilles se mettent à tourner à des vitesses différentes et le chœur se désaccorde : le volume chute.",
+        "First gradient lobe: each student shifts their note according to where they stand, lower on the left, higher on the right. The needles turn at different speeds and the choir goes out of tune: the volume drops."),
+      t("Pause : le gradient est coupé, les élèves se promènent au hasard entre les tables. Leurs aiguilles gardent l'angle acquis.",
+        "Break: the gradient is off, the students wander at random between the tables. Their needles keep the angle they acquired."),
+      t("Second lobe : chacun décale sa note dans l'autre sens, selon l'endroit où il est maintenant. Un élève resté sur place retrouve exactement l'angle de départ ; un élève qui s'est déplacé garde un décalage proportionnel à son déplacement.",
+        "Second lobe: each student shifts their note the other way, according to where they are now. A student who stayed put returns exactly to the starting angle; one who moved keeps an offset proportional to their displacement."),
+      t(`Le chœur se reforme, mais pas complètement : volume S = ${UI.fmt(S.E, 2)} de S₀. Le rapport S/S₀ ne dépend plus du nombre d'élèves, seulement de combien ils ont bougé : c'est l'ADC. ${sal.dans} (${sal.eau}), l'ADC vaut ${UI.fmt(adcRel(P.salle), 2)} fois celui de la salle vide. Plus la salle est encombrée, moins les élèves vont loin, plus le chœur reste juste, et plus l'ADC est faible : il y a autant d'élèves, seule la place a changé.`,
+        `The choir comes back together, but not completely: volume S = ${UI.fmt(S.E, 2)} of S₀. The ratio S/S₀ no longer depends on the number of students, only on how far they moved: that is the ADC. ${sal.dans} (${sal.eau}), the ADC is ${UI.fmt(adcRel(P.salle), 2)} times that of the empty room. The more cluttered the room, the less far the students go, the more in tune the choir stays, and the lower the ADC: there are as many students, only the space has changed.`),
+    ][e];
+    UI.$("#story").innerHTML = `<span class="step">${ETAPES[e][1]}</span>${txt}`;
+    UI.$("#etapes").innerHTML = ETAPES.map(([, l], i) => `<span class="${i === e ? "on" : ""}">${l}</span>`).join("");
+  }
+  function majTout() { cc.redraw(); cv.redraw(); cb.redraw(); recit(); }
+  UI.onTheme(majTout);
+  majTout();
+  window.__etat = (o) => { anim.pause(); if (o.salle) { P.salle = o.salle; sS.set(o.salle, true); } P.tt = o.tt == null ? TMAX : o.tt; sT.set(P.tt, true); majTout(); };
+})();
+</script>
+</body>
+</html>

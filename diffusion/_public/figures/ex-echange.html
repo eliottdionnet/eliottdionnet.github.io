@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Measuring membrane permeability">Mesurer la perméabilité d'une membrane</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 270px; } </style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div class="defi-q" id="enonce"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Kurtosis measured at nine diffusion times, and your model">Kurtosis mesuré à neuf temps de diffusion, et votre modèle</h4>
+  <div class="plot" id="pf"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div id="q1"></div>
+<div id="q2"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Kurtosis avec échange (éq. eq-r-k-echange) : K(Δ) = K₀ · 2(u − 1 + e^{−u})/u², u = Δ/τex.
+  // Avec p la fraction intracellulaire : τe = τi (1 − p)/p, donc τex = τi τe/(τi + τe) = τi (1 − p).
+  // Perméabilité d'une cellule sphérique de diamètre dc : τi = dc/(6κ).
+  const DELTAS = [5, 10, 15, 20, 30, 40, 60, 80, 100];
+  const f = (u) => (u < 1e-6 ? 1 : 2 * (u - 1 + Math.exp(-u)) / (u * u));
+  const P = { graine: +(UI.param("graine") || 4), K0: 1.0, tex: 60 };
+  let tis, mesures, revele = false;
+
+  function nouveauTissu() {
+    const r = DEFI.rng(P.graine * 3301 + 9);
+    tis = { p: Math.round(r.entre(0.55, 0.8) * 100) / 100, ti: Math.round(r.entre(40, 150)), dc: Math.round(r.entre(8, 14)), K0: Math.round(r.entre(0.8, 1.6) * 100) / 100 };
+    tis.tex = tis.ti * (1 - tis.p);
+    tis.kappa = tis.dc / (6 * tis.ti);
+    const b = DEFI.rng(P.graine * 17 + 3);
+    mesures = DELTAS.map((d) => ({ d, K: tis.K0 * f(d / tis.tex) + 0.03 * b.gauss() }));
+    revele = false;
+    if (q1) { q1.reset(); q2.reset(); sol.fermer(); }
+    UI.$("#enonce").innerHTML = t(`Un tissu contient des cellules sphériques de <b>${tis.dc} µm</b> de diamètre, qui renferment <b>${Math.round(100 * tis.p)} %</b> de l'eau. On a mesuré son kurtosis à neuf valeurs de Δ. Ajustez à la main K₀ et τ<sub>ex</sub> pour que la courbe passe au mieux par les points, puis déduisez-en la perméabilité des membranes.`,
+                                  `A tissue contains spherical cells <b>${tis.dc} µm</b> in diameter, which hold <b>${Math.round(100 * tis.p)}%</b> of the water. Its kurtosis was measured at nine values of Δ. Adjust K₀ and τ<sub>ex</sub> by hand so that the curve goes through the points as well as possible, then deduce the membrane permeability.`);
+    maj();
+  }
+  const chi2 = () => mesures.reduce((s, m) => s + ((m.K - P.K0 * f(m.d / P.tex)) / 0.03) ** 2, 0);
+
+  UI.slider("#ctl", { label: "K₀", min: 0.2, max: 2.5, step: 0.01, value: P.K0, fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.K0 = v; maj(); } });
+  UI.slider("#ctl", { label: t("Temps d'échange τ<sub>ex</sub>", "Exchange time τ<sub>ex</sub>"), min: 3, max: 150, log: true, value: P.tex, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.tex = v; maj(); } });
+  UI.button("#ctl", t("Nouveau tissu", "New tissue"), () => { P.graine++; nouveauTissu(); });
+
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    pl.x = { min: 0, max: 105, label: "Δ (ms)" };
+    pl.y = { min: 0, max: 2, ticks: [0, 0.5, 1, 1.5, 2], label: "K" };
+    pl.frame(ctx, w, h);
+    if (revele) pl.func((d) => tis.K0 * f(d / tis.tex), { color: UI.css("--c-rouge"), width: 1.6, dash: [6, 4] });
+    pl.func((d) => P.K0 * f(d / P.tex), { color: UI.css("--c-violet"), width: 2.4 });
+    pl.vline(P.tex, { color: UI.css("--c-violet"), dash: [2, 3], width: 1, label: "τex" });
+    ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 1.2;
+    for (const m of mesures) { const x = pl.X(m.d); ctx.beginPath(); ctx.moveTo(x, pl.Y(m.K - 0.03)); ctx.lineTo(x, pl.Y(m.K + 0.03)); ctx.stroke(); pl.dot(m.d, m.K, { color: UI.css("--ink"), r: 4 }); }
+  });
+  const pl = new UI.Plot(cf, { x: { min: 0, max: 105 }, y: { min: 0, max: 2 }, pad: { l: 44, r: 12, t: 10, b: 36 } });
+
+  const q1 = DEFI.reponse("#q1", { label: t("<b>① Votre τ<sub>ex</sub> =</b>", "<b>① Your τ<sub>ex</sub> =</b>"), unit: "ms", verifier: (v) => {
+    const e = DEFI.ecart(v, tis.tex);
+    return e <= 15 ? { ok: true, msg: t(`Oui : τex = ${UI.fmt(tis.tex, 1)} ms. Le kurtosis est divisé par deux vers Δ ≈ 2,5 τex.`, `Yes: τex = ${UI.fmt(tis.tex, 1)} ms. The kurtosis is halved around Δ ≈ 2.5 τex.`) }
+                   : { ok: false, msg: t(`Écart de ${e} %. Réglez d'abord K₀ sur les points des Δ les plus courts (où presque aucune molécule n'a changé de compartiment), puis τex pour suivre la décroissance. La quantité affichée sous le graphe doit être la plus petite possible, de l'ordre de 9 (le nombre de points) pour un bon ajustement.`,
+                                          `${e}% off. First set K₀ on the points at the shortest Δ (where almost no molecule has changed compartment), then τex to follow the decay. The quantity shown below the plot should be as small as possible, of the order of 9 (the number of points) for a good fit.`) };
+  }, onVerifie: () => etapes() });
+  const q2 = DEFI.reponse("#q2", { label: t("<b>② Perméabilité κ =</b>", "<b>② Permeability κ =</b>"), unit: "µm/ms", verifier: (v) => {
+    const e = DEFI.ecart(v, tis.kappa);
+    return e <= 20 ? { ok: true, msg: t(`Oui : κ = ${UI.fmt(tis.kappa, 3)} µm/ms, soit ${UI.fmt(tis.kappa * 1e3, 1)}×10⁻⁶ m/s. On est passé d'une courbe de signal à une propriété d'une membrane de quelques nanomètres d'épaisseur.`, `Yes: κ = ${UI.fmt(tis.kappa, 3)} µm/ms, i.e. ${UI.fmt(tis.kappa * 1e3, 1)}×10⁻⁶ m/s. We went from a signal curve to a property of a membrane a few nanometres thick.`) }
+                   : { ok: false, msg: t(`Écart de ${e} %. Deux étapes : le temps de séjour dans les cellules vaut τi = τex/(1 − p) ; pour une sphère, τi = V/(κS) = dc/(6κ), donc κ = dc/(6 τi).`, `${e}% off. Two steps: the residence time in the cells is τi = τex/(1 − p); for a sphere, τi = V/(κS) = dc/(6κ), so κ = dc/(6 τi).`) };
+  }, onVerifie: () => etapes() });
+  const sol = DEFI.solution("#sol", () => t(`Valeurs vraies : K₀ = ${UI.fmt(tis.K0, 2)}, τi = ${tis.ti} ms, donc τex = τi(1 − p) = ${UI.fmt(tis.tex, 1)} ms (tirets rouges) et κ = dc/(6τi) = ${tis.dc}/(6 × ${tis.ti}) = ${UI.fmt(tis.kappa, 3)} µm/ms. La méthode : K₀ se lit aux Δ courts, devant τex ; la décroissance se fait sur quelques τex, et la formule tombe à la moitié de K₀ pour Δ ≈ 2,5 τex. Un K mesuré à un seul Δ ne permet pas de distinguer un tissu peu hétérogène d'un tissu hétérogène où l'échange est rapide : il faut plusieurs Δ.`,
+    `True values: K₀ = ${UI.fmt(tis.K0, 2)}, τi = ${tis.ti} ms, so τex = τi(1 − p) = ${UI.fmt(tis.tex, 1)} ms (red dashes) and κ = dc/(6τi) = ${tis.dc}/(6 × ${tis.ti}) = ${UI.fmt(tis.kappa, 3)} µm/ms. The method: K₀ is read at short Δ, compared with τex; the decay happens over a few τex, and the formula falls to half of K₀ at Δ ≈ 2.5 τex. A K measured at a single Δ cannot tell a weakly heterogeneous tissue from a heterogeneous one with fast exchange: several Δ are needed.`),
+    () => { revele = true; maj(); });
+
+  function legende() {
+    const sw = (v) => `<span class="sw" style="background:${UI.css(v)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("--ink")}${t("mesures (± 0,03)", "measurements (± 0.03)")}</span><span>${sw("--c-violet")}${t("votre modèle K₀ · 2(u − 1 + e⁻ᵘ)/u²", "your model K₀ · 2(u − 1 + e⁻ᵘ)/u²")}</span>` + (revele ? `<span>${sw("--c-rouge")}${t("tissu vrai", "true tissue")}</span>` : "");
+  }
+  UI.onTheme(legende);
+  function etapes() {
+    const e = [t("① Ajuster K₀ et τex", "① Fit K₀ and τex"), t("② τex → τi", "② τex → τi"), t("③ τi → κ", "③ τi → κ")];
+    const ok1 = q1 && q1.el.querySelector(".defi-fb.ok"), ok2 = q2 && q2.el.querySelector(".defi-fb.ok");
+    const cur = !ok1 ? 0 : !ok2 ? 1 : 2;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+  function maj() {
+    const c2 = chi2();
+    UI.$("#ro").innerHTML = t(`Somme des carrés des écarts, en unités de bruit : <b>${UI.fmt(c2, 1)}</b> ${c2 < 18 ? "(bon ajustement)" : c2 < 60 ? "(on approche)" : "(la courbe ne suit pas les points)"}`,
+                              `Sum of squared deviations, in units of noise: <b>${UI.fmt(c2, 1)}</b> ${c2 < 18 ? "(good fit)" : c2 < 60 ? "(getting closer)" : "(the curve does not follow the points)"}`);
+    cf.redraw(); legende(); etapes();
+  }
+  nouveauTissu();
+  window.__etat = (o) => { Object.assign(P, o); maj(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Diffusion diffraction">Diffraction par diffusion</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pd { height: 320px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 id="titre"></h4>
+  <div class="plot" id="pd"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const P = { geom: "plans", taille: 10, Dl: 100, D: 2, cv: 0 };
+  const TP = 2 * Math.PI;
+  const COUL = { libre: "--muted", fini: "--c-rouge", long: "--accent", poly: "--t-gr" };
+  const c = (k) => UI.css(COUL[k]);
+  // zéros de la forme aux temps longs, en x = q·taille/2
+  const ZEROS = { plans: [Math.PI, 2 * Math.PI, 3 * Math.PI], cyl: [3.8317, 7.0156, 10.1735], sph: [4.4934, 7.7253, 10.9041] };
+  const DIM = { plans: 1, cyl: 2, sph: 3 };
+
+  const sG = UI.seg("#ctl", { label: t("Forme du pore", "Pore shape"), value: P.geom,
+    options: [["plans", t("Deux parois", "Two walls")], ["cyl", t("Cylindre", "Cylinder")], ["sph", t("Sphère", "Sphere")]], onChange: (v) => { P.geom = v; maj(); } });
+  const sT = UI.slider("#ctl", { label: t("Largeur a ou diamètre", "Width a or diameter"), min: 4, max: 30, step: 1, value: P.taille, unit: "µm", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.taille = v; maj(); } });
+  const sDl = UI.slider("#ctl", { label: t("Temps de diffusion Δ", "Diffusion time Δ"), min: 1, max: 400, log: true, round: (v) => (v < 10 ? Math.round(v * 2) / 2 : Math.round(v)), value: P.Dl, unit: "ms", fmt: (v) => UI.fmt(v, v < 10 ? 1 : 0), onInput: (v) => { P.Dl = v; maj(); } });
+  const sD = UI.slider("#ctl", { label: "D₀", min: 0.3, max: 3, step: 0.05, value: P.D, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D = v; maj(); } });
+  const sP = UI.slider("#ctl", { label: t("Dispersion des tailles", "Size dispersion"), min: 0, max: 0.4, step: 0.01, value: P.cv, fmt: (v) => UI.fmt(100 * v, 0) + (UI.lang === "en" ? "%" : " %"), onInput: (v) => { P.cv = v; maj(); } });
+
+  // tailles dispersées autour de la taille moyenne, pondérées par le volume (nombre de spins)
+  function ePoly(q) {
+    const n = 41, s = P.cv * P.taille; let num = 0, den = 0;
+    for (let i = 0; i < n; i++) {
+      const z = -3 + 6 * i / (n - 1), L = P.taille + z * s;
+      if (L <= 0.3) continue;
+      const w = Math.exp(-z * z / 2) * L ** DIM[P.geom];
+      num += w * RES.eForme(P.geom, q, L); den += w;
+    }
+    return num / den;
+  }
+  const libre = (x) => Math.exp(-((TP * x) ** 2) * P.D * P.Dl);
+
+  const cd = UI.canvas("#pd", (ctx, w, h) => {
+    pl.x = { min: 0, max: 3.4 / P.taille, label: "q / 2π (µm⁻¹)" };
+    pl.frame(ctx, w, h);
+    ZEROS[P.geom].forEach((z, i) => pl.vline(z / (Math.PI * P.taille), { color: UI.css("--grid"), dash: [2, 3], width: 1, label: "" }));
+    pl.func(libre, { color: c("libre"), width: 1.6, dash: [5, 4], n: 500 });
+    // le signal au temps Δ (rouge) d'abord, puis la forme aux temps longs (bleu) par-dessus, en tirets pour rester visible
+    if (P.geom === "plans") pl.func((x) => RES.ePlans(TP * x, P.Dl, P.D, P.taille), { color: c("fini"), width: 2.6, n: 800 });
+    if (P.cv > 0) pl.func((x) => ePoly(TP * x), { color: c("poly"), width: 2.4, n: 400 });
+    pl.func((x) => RES.eForme(P.geom, TP * x, P.taille), { color: c("long"), width: P.geom === "plans" ? 1.8 : 2.4, dash: P.geom === "plans" ? [6, 4] : [], n: 800 });
+  });
+  const pl = new UI.Plot(cd, { x: { min: 0, max: 0.34 }, y: { min: 1e-4, max: 1.5, log: true, fmt: UI.pow10, label: "E = S / S₀" }, pad: { l: 52, r: 14, t: 16, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${c(k)}"></span>`;
+    const forme = { plans: t("deux parois", "two walls"), cyl: t("cylindre", "cylinder"), sph: t("sphère", "sphere") }[P.geom];
+    let s = `<span>${sw("libre")}${t("eau libre, même D₀ et même Δ : e^(−q²D₀Δ)", "free water, same D₀ and Δ: e^(−q²D₀Δ)")}</span>`;
+    if (P.geom === "plans") s += `<span>${sw("fini")}${t("deux parois, au temps Δ choisi", "two walls, at the chosen time Δ")}</span>`;
+    s += `<span>${sw("long")}${t("forme du pore aux temps longs", "pore shape at long times")} (${forme})</span>`;
+    if (P.cv > 0) s += `<span>${sw("poly")}${t("même forme, tailles dispersées", "same shape, dispersed sizes")}</span>`;
+    UI.$("#leg").innerHTML = s;
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    sDl.el.style.opacity = 1;
+    UI.$("#titre").innerHTML = P.geom === "plans"
+      ? t("Atténuation de l'écho selon q (impulsions brèves), entre deux parois", "Echo attenuation versus q (brief pulses), between two walls")
+      : t("Atténuation de l'écho selon q (impulsions brèves), aux temps longs", "Echo attenuation versus q (brief pulses), at long times");
+    cd.redraw(); legende();
+    const z1 = ZEROS[P.geom][0] / (Math.PI * P.taille), r = P.D * P.Dl / (P.taille * P.taille);
+    UI.$("#ro").innerHTML = t(
+      `Premier zéro à q/2π = <b>${UI.fmt(z1, 3)}</b> µm⁻¹ · il faut q = ${UI.fmt(TP * z1, 2)} rad/µm, soit G = ${UI.fmt(TP * z1 / (RES.GAMMA * 1e-6 * 5), 0)} mT/m avec δ = 5 ms · D₀Δ/a² = ${UI.fmt(r, 2)}`,
+      `First zero at q/2π = <b>${UI.fmt(z1, 3)}</b> µm⁻¹ · it needs q = ${UI.fmt(TP * z1, 2)} rad/µm, i.e. G = ${UI.fmt(TP * z1 / (RES.GAMMA * 1e-6 * 5), 0)} mT/m with δ = 5 ms · D₀Δ/a² = ${UI.fmt(r, 2)}`);
+    let step, txt;
+    // dispersion à partir de laquelle le premier creux disparaît (calculée avec la même pondération) :
+    // vers 20 % pour deux parois, 17 % pour un cylindre, 14 % pour une sphère
+    const FIN = { plans: 0.2, cyl: 0.17, sph: 0.14 }[P.geom];
+    if (P.cv >= FIN) {
+      step = t("Tailles dispersées", "Dispersed sizes");
+      txt = t("Chaque taille a ses zéros à un endroit différent. En les additionnant, les creux se comblent et il ne reste qu'une décroissance douce (orange). C'est ce qui arrive dans un tissu, où aucune cellule n'a exactement la même taille que sa voisine.",
+              "Each size has its zeros at a different place. Adding them up fills in the dips and only a smooth decay is left (orange). This is what happens in tissue, where no cell has exactly the same size as its neighbour.");
+    } else if (P.cv >= 0.08) {
+      step = t("Les creux se comblent", "The dips fill in");
+      txt = t(`Chaque taille a ses zéros à un endroit différent. Le signal ne descend plus à zéro, et il ne reste qu'un léger creux (orange) là où était le premier zéro. Augmentez encore la dispersion. Pour cette forme, ce creux disparaît vers ${UI.fmt(100 * FIN, 0)} %.`,
+              `Each size has its zeros at a different place. The signal no longer drops to zero, and only a shallow dip is left (orange) where the first zero was. Increase the dispersion further. For this shape, the dip disappears around ${UI.fmt(100 * FIN, 0)}%.`);
+    } else if (P.geom === "plans" && r < 0.05) {
+      step = t("Pas encore de diffraction", "No diffraction yet");
+      txt = t("Les molécules n'ont pas eu le temps d'atteindre les parois : la courbe rouge suit l'eau libre. La forme du pore (bleu) n'apparaîtra qu'aux temps longs.",
+              "The molecules have not had time to reach the walls: the red curve follows free water. The pore shape (blue) will only appear at long times.");
+    } else if (P.geom === "plans" && r < 0.6) {
+      step = t("Régime intermédiaire", "Intermediate regime");
+      txt = t("La courbe rouge quitte l'eau libre et des ondulations apparaissent, mais les zéros ne sont pas encore nets.", "The red curve leaves free water and ripples appear, but the zeros are not sharp yet.");
+    } else {
+      step = t("La signature du pore", "The pore's signature");
+      txt = t("Alors que l'eau libre (gris) décroît sans jamais s'annuler, le signal du pore passe par des zéros dont la position ne dépend que de sa taille : c'est le carré de la transformée de Fourier de sa forme, comme la lumière diffractée par une fente, un trou rond ou une bille.",
+              "While free water (grey) decays without ever vanishing, the pore signal goes through zeros whose position depends only on its size: it is the square of the Fourier transform of its shape, like light diffracted by a slit, a round hole or a bead.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sG.set(P.geom, true); sT.set(P.taille, true); sDl.set(P.Dl, true); sD.set(P.D, true); sP.set(P.cv, true); maj(); };
+})();
+</script>
+</body>
+</html>

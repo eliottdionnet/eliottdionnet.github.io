@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Two compartments that exchange water">Deux compartiments qui échangent leur eau</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pe { height: 290px; } #pk { height: 290px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 id="he"></h4>
+    <div class="plot" id="pe"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Apparent kurtosis versus Δ">Kurtosis apparent selon Δ</h4>
+    <div class="plot" id="pk"></div>
+  </div>
+</div>
+<div class="legend" id="leg" style="margin-top:6px"></div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Modèle de Kärger, impulsions brèves (lib/restreinte.js, RES.eKarger).
+  // Compartiment 1 = intracellulaire (fraction p, D_i, temps de séjour τ_i), 2 = extracellulaire.
+  const P = { p: 0.65, Di: 0.4, De: 1.8, tau: 60, Dl: 40 };
+  const COUL = { sans: "--t-sg", avec: "--c-rouge", rapide: "--muted", formule: "--accent" };
+  const c = (k) => UI.css(COUL[k]);
+  const E = (b, Dl, tau) => RES.eKarger(b, Dl, P.p, P.Di, P.De, tau);
+  const tauEx = () => { const tau2 = P.tau * (1 - P.p) / P.p; return P.tau * tau2 / (P.tau + tau2); };
+  const dm = () => P.p * P.Di + (1 - P.p) * P.De;
+  const K0 = () => { const m = dm(), v = P.p * P.Di * P.Di + (1 - P.p) * P.De * P.De - m * m; return 3 * v / (m * m); };
+  const kNum = (Dl) => RES.dk((b) => Math.log(E(b, Dl, P.tau))).K;
+  const kFormule = (Dl) => { const u = Dl / tauEx(); return K0() * 2 * (u - 1 + Math.exp(-u)) / (u * u); };
+
+  const sTau = UI.slider("#ctl", { label: t("Temps de séjour τᵢ", "Residence time τᵢ"), min: 5, max: 3000, log: true, round: (v) => Math.round(v), value: P.tau, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.tau = v; maj(); } });
+  const sDl = UI.slider("#ctl", { label: t("Temps de diffusion Δ", "Diffusion time Δ"), min: 2, max: 300, log: true, round: (v) => Math.round(v), value: P.Dl, unit: "ms", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.Dl = v; maj(); } });
+  const sP = UI.slider("#ctl", { label: t("Fraction intracellulaire", "Intracellular fraction"), min: 0.2, max: 0.9, step: 0.01, value: P.p, fmt: (v) => UI.fmt(100 * v, 0) + (UI.lang === "en" ? "%" : " %"), onInput: (v) => { P.p = v; maj(); } });
+  const sDi = UI.slider("#ctl", { label: t("D intracellulaire", "Intracellular D"), min: 0.1, max: 1.5, step: 0.05, value: P.Di, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.Di = v; maj(); } });
+  const sDe = UI.slider("#ctl", { label: t("D extracellulaire", "Extracellular D"), min: 0.5, max: 3, step: 0.05, value: P.De, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.De = v; maj(); } });
+
+  const ce = UI.canvas("#pe", (ctx, w, h) => {
+    pe.frame(ctx, w, h);
+    pe.func((b) => Math.exp(-b * dm() / 1000), { color: c("rapide"), width: 1.6, dash: [5, 4] });
+    pe.func((b) => E(b, P.Dl, Infinity), { color: c("sans"), width: 2, dash: [2, 3] });
+    pe.func((b) => E(b, P.Dl, P.tau), { color: c("avec"), width: 2.6, n: 300 });
+  });
+  const pe = new UI.Plot(ce, { x: { min: 0, max: 4000, label: "b (s/mm²)" }, y: { min: 0.01, max: 1.2, log: true, ticks: [0.01, 0.1, 1], label: "S / S₀" }, pad: { l: 50, r: 12, t: 10, b: 36 } });
+  const ck = UI.canvas("#pk", (ctx, w, h) => {
+    pk.y = { min: 0, max: Math.max(0.5, Math.ceil(K0() * 1.2 * 2) / 2), label: t("kurtosis K", "kurtosis K") };
+    pk.frame(ctx, w, h);
+    pk.hline(K0(), { color: c("sans"), dash: [2, 3], width: 1.6, label: "K₀" });
+    // la formule K(Δ) (exacte dans le modèle de Kärger, annexe C) est dessinée par-dessus le K tiré de la solution complète
+    pk.func(kNum, { color: c("avec"), width: 3.2, n: 120 });
+    pk.func(kFormule, { color: c("formule"), width: 1.6, dash: [3, 3], n: 200 });
+    pk.vline(tauEx(), { color: UI.css("--muted"), dash: [2, 3], width: 1, label: "τ_ex", labelLeft: tauEx() > 100 });
+    pk.vline(P.Dl, { color: UI.css("--ink"), width: 1.2 });
+    pk.dot(P.Dl, kNum(P.Dl), { color: c("avec"), r: 5 });
+  });
+  const pk = new UI.Plot(ck, { x: { min: 2, max: 300, log: true, label: "Δ (ms)" }, y: { min: 0, max: 2 }, pad: { l: 46, r: 12, t: 10, b: 36 } });
+
+  function legende() {
+    const sw = (k) => `<span class="sw" style="background:${c(k)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("sans")}${t("sans échange (deux exponentielles), K₀", "no exchange (two exponentials), K₀")}</span>` +
+      `<span>${sw("avec")}${t("avec l'échange réglé (calcul exact)", "with the chosen exchange (exact calculation)")}</span>` +
+      `<span>${sw("rapide")}${t("échange infiniment rapide : une seule exponentielle", "infinitely fast exchange: a single exponential")}</span>` +
+      `<span>${sw("formule")}${t("formule de K(Δ) démontrée en annexe, en pointillés sur la courbe rouge", "formula for K(Δ) derived in the appendix, dotted on top of the red curve")}</span>`;
+  }
+  UI.onTheme(legende);
+
+  function maj() {
+    UI.$("#he").innerHTML = t(`Signal selon b, au temps Δ = ${UI.fmt(P.Dl, 0)} ms`, `Signal versus b, at time Δ = ${UI.fmt(P.Dl, 0)} ms`);
+    ce.redraw(); ck.redraw(); legende();
+    const r = RES.dk((b) => Math.log(E(b, P.Dl, P.tau)));
+    UI.$("#ro").innerHTML = t(
+      `Le temps d'échange vaut τ_ex = ${UI.fmt(tauEx(), tauEx() < 10 ? 1 : 0)} ms. Au temps Δ, D vaut <b>${UI.fmt(r.D, 3)}</b> µm²/ms, la moyenne des deux compartiments, et K vaut <b>${UI.fmt(r.K, 2)}</b> (${UI.fmt(kFormule(P.Dl), 2)} avec la formule), contre K₀ = ${UI.fmt(K0(), 2)} sans échange.`,
+      `The exchange time is τ_ex = ${UI.fmt(tauEx(), tauEx() < 10 ? 1 : 0)} ms. At time Δ, D is <b>${UI.fmt(r.D, 3)}</b> µm²/ms, the mean of the two compartments, and K is <b>${UI.fmt(r.K, 2)}</b> (${UI.fmt(kFormule(P.Dl), 2)} with the formula), against K₀ = ${UI.fmt(K0(), 2)} without exchange.`);
+    const u = P.Dl / tauEx();
+    let step, txt;
+    if (u < 0.2) {
+      step = t("Échange lent devant Δ", "Exchange slow compared with Δ");
+      txt = t("Presque aucune molécule n'a changé de compartiment pendant Δ. La courbe rouge suit donc les deux exponentielles (vert) et le kurtosis garde sa valeur K₀. La mesure voit deux populations distinctes.", "Almost no molecule has changed compartment during Δ. The red curve therefore follows the two exponentials (green) and the kurtosis keeps its value K₀. The measurement sees two distinct populations.");
+    } else if (u < 3) {
+      step = t("Échange comparable à Δ", "Exchange comparable to Δ");
+      txt = t("Une partie des molécules a changé de compartiment pendant la mesure et a donc « vu » les deux D. La courbe rouge se redresse vers une seule exponentielle et le kurtosis baisse quand on allonge Δ.", "Some molecules have changed compartment during the measurement and have therefore \"seen\" both D values. The red curve straightens towards a single exponential and the kurtosis drops as Δ gets longer.");
+    } else {
+      step = t("Échange rapide devant Δ", "Exchange fast compared with Δ");
+      txt = t("Chaque molécule a fait de nombreux allers-retours entre les deux compartiments et diffuse donc avec le D moyen. La courbe rouge rejoint l'exponentielle unique (gris) et K tend vers zéro. Le signal ne garde plus la trace des deux compartiments.", "Every molecule has gone back and forth many times between the two compartments and therefore diffuses with the mean D. The red curve joins the single exponential (grey) and K tends to zero. The signal no longer keeps any trace of the two compartments.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  maj();
+  window.__etat = (o) => { Object.assign(P, o); sTau.set(P.tau, true); sDl.set(P.Dl, true); sP.set(P.p, true); sDi.set(P.Di, true); sDe.set(P.De, true); maj(); };
+})();
+</script>
+</body>
+</html>

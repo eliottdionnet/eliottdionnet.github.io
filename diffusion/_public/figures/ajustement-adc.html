@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Fitting the ADC in one voxel">Ajuster l'ADC dans un voxel</title>
+<link rel="stylesheet" href="lib/style.css">
+<style> #pf { height: 280px; } #pe { height: 280px; } </style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="One voxel: measured points and fitted line">Un voxel : points mesurés et droite ajustée</h4>
+    <div class="plot" id="pf"></div>
+    <div class="legend" id="leg"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Relative uncertainty on D versus the chosen b (two points)">Incertitude relative sur D selon le b choisi (deux points)</h4>
+    <div class="plot" id="pe"></div>
+    <div class="note" data-en="Curve: formula of chapter 4. Dot: 3000 simulated measurements at the current settings.">Courbe : formule du chapitre 4. Point : 3000 mesures simulées aux réglages actuels.</div>
+  </div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const P = { D: 0.8, snr: 30, b: 1000, n: 2, log: true };
+  let graine = 1;
+
+  const sD = UI.slider("#ctl", { label: t("D vrai", "True D"), min: 0.3, max: 3, step: 0.05, value: P.D, unit: "×10⁻³ mm²/s", fmt: (v) => UI.fmt(v, 2), onInput: (v) => { P.D = v; redraw(); } });
+  const sS = UI.slider("#ctl", { label: t("Signal sur bruit à b = 0", "SNR at b = 0"), min: 5, max: 200, log: true, round: (v) => Math.round(v), value: P.snr, fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.snr = v; redraw(); } });
+  const sB = UI.slider("#ctl", { label: t("b le plus fort", "Highest b"), min: 100, max: 4000, step: 50, value: P.b, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.b = v; redraw(); } });
+  UI.seg("#ctl", { label: t("Nombre de b", "Number of b"), value: 2, options: [[2, "2"], [5, "5"]], onChange: (v) => { P.n = v; redraw(); } });
+  UI.seg("#ctl", { label: t("Axe du signal", "Signal axis"), value: true, options: [[true, t("log", "log")], [false, t("linéaire", "linear")]], onChange: (v) => { P.log = v; redraw(); } });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.button(bx, t("Nouveau tirage", "New draw"), () => { graine++; redraw(); }, "btn primary");
+
+  const bs = () => { const o = []; for (let i = 0; i < P.n; i++) o.push(P.b * i / (P.n - 1)); return o; };
+  // une mesure bruitée (bruit ricien : module d'un signal complexe bruité)
+  function mesure(rnd) {
+    const sg = 1 / P.snr;
+    return bs().map((b) => Math.max(1e-6, Math.hypot(DIFF.att(b, P.D) + sg * rnd.gauss(), sg * rnd.gauss())));
+  }
+  // droite des moindres carrés sur ln S : ln S = ln S0 − b·D   (eq-fit)
+  function ajuster(S) {
+    const B = bs(), n = B.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { const y = Math.log(S[i]); sx += B[i]; sy += y; sxx += B[i] * B[i]; sxy += B[i] * y; }
+    const pente = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    return { D: -1000 * pente, lnS0: (sy - pente * sx) / n };
+  }
+  // incertitude relative théorique à deux points (eq-sigma-d) : σ_D/D = sqrt(1 + e^{2bD}) / (bD · SNR)
+  const sigTheo = (b) => { const x = b * P.D * 1e-3; return 100 * Math.sqrt(1 + Math.exp(2 * x)) / (x * P.snr); };
+  let S1, fit, mc;
+  function calc() {
+    S1 = mesure(DIFF.rng(1000 + graine)); fit = ajuster(S1);
+    const rnd = DIFF.rng(4242), M = 3000; let s = 0, s2 = 0;
+    for (let i = 0; i < M; i++) { const d = ajuster(mesure(rnd)).D; s += d; s2 += d * d; }
+    const m = s / M; mc = { moy: m, ect: Math.sqrt(Math.max(0, s2 / M - m * m)) };
+  }
+
+  const cf = UI.canvas("#pf", (ctx, w, h) => {
+    const bmax = Math.max(1500, Math.ceil(P.b * 1.1 / 500) * 500);
+    pf.x = { min: 0, max: bmax, label: "b (s/mm²)" };
+    pf.y = P.log ? { min: 0.003, max: 1.5, log: true, label: "S / S₀", ticks: [0.01, 0.1, 1] } : { min: 0, max: 1.15, label: "S / S₀" };
+    pf.frame(ctx, w, h);
+    const plancher = Math.sqrt(Math.PI / 2) / P.snr;
+    pf.hline(plancher, { color: UI.css("--muted"), dash: [2, 3], width: 1, label: t("plancher de bruit", "noise floor"), labelDy: 10 });
+    pf.func((b) => DIFF.att(b, P.D), { color: UI.css("--ink"), width: 2 });
+    pf.func((b) => Math.exp(fit.lnS0 - b * fit.D * 1e-3), { color: UI.css("--c-rouge"), width: 1.8, dash: [6, 4] });
+    bs().forEach((b, i) => pf.dot(b, S1[i], { color: UI.css("--accent"), r: 5 }));
+  });
+  const pf = new UI.Plot(cf, { x: { min: 0, max: 1500 }, y: { min: 0, max: 1 }, pad: { l: 50, r: 12, t: 10, b: 36 } });
+
+  const ce = UI.canvas("#pe", (ctx, w, h) => {
+    const bopt = 1110 / P.D, ymax = Math.max(10, Math.ceil(sigTheo(bopt) * 4 / 10) * 10);
+    pe.y = { min: 0, max: ymax, label: "σ_D / D (%)" };
+    pe.frame(ctx, w, h);
+    pe.func((b) => (b < 20 ? NaN : sigTheo(b)), { color: UI.css("--c-violet"), width: 2.2, n: 400 });
+    pe.vline(bopt, { color: UI.css("--muted"), dash: [3, 4], width: 1, label: "b·D = 1,11".replace(",", t(",", ".")), labelLeft: bopt > 2800 });
+    pe.vline(P.b, { color: UI.css("--ink"), width: 1.2 });
+    pe.dot(P.b, Math.min(ymax, 100 * mc.ect / P.D), { color: UI.css("--accent"), r: 5, label: UI.fmt(100 * mc.ect / P.D, 1) + (UI.lang === "en" ? "%" : " %"), bold: true });
+  });
+  const pe = new UI.Plot(ce, { x: { min: 0, max: 4000, label: "b (s/mm²)" }, y: { min: 0, max: 30 }, pad: { l: 50, r: 12, t: 10, b: 36 } });
+
+  function legende() {
+    const sw = (c) => `<span class="sw" style="background:${UI.css(c)}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw("--ink")}${t("décroissance vraie", "true decay")}</span><span>${sw("--accent")}${t("mesures bruitées", "noisy measurements")}</span><span>${sw("--c-rouge")}${t("droite ajustée", "fitted line")}</span>`;
+  }
+  UI.onTheme(legende);
+  function redraw() {
+    calc(); cf.redraw(); ce.redraw(); legende();
+    const biais = 100 * (mc.moy - P.D) / P.D, x = P.b * P.D * 1e-3;
+    let msg = "";
+    if (biais < -5) msg = t(" · <b>biais :</b> le signal à fort b touche le plancher de bruit et D est sous-estimé", " · <b>bias:</b> the high-b signal hits the noise floor and D is underestimated");
+    else if (x < 0.4) msg = t(" · b trop faible : le signal a trop peu baissé pour mesurer la pente", " · b too low: the signal has dropped too little to measure the slope");
+    UI.$("#ro").innerHTML = t(
+      `Ce tirage : D estimé = <b>${UI.fmt(fit.D, 2)}</b> (vrai ${UI.fmt(P.D, 2)}) · sur 3000 tirages : moyenne ${UI.fmt(mc.moy, 2)}, écart-type ${UI.fmt(mc.ect, 3)} × 10⁻³ mm²/s · b·D = ${UI.fmt(x, 2)}${msg}`,
+      `This draw: estimated D = <b>${UI.fmt(fit.D, 2)}</b> (true ${UI.fmt(P.D, 2)}) · over 3000 draws: mean ${UI.fmt(mc.moy, 2)}, standard deviation ${UI.fmt(mc.ect, 3)} × 10⁻³ mm²/s · b·D = ${UI.fmt(x, 2)}${msg}`);
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); sD.set(P.D, true); sS.set(P.snr, true); sB.set(P.b, true); redraw(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Free water and water between two walls">Eau libre et eau entre deux parois</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pv { height: 300px; } #pm { height: 220px; } #pd { height: 220px; }
+  @media (max-width: 759px) { #pv { height: 170px; } }
+  @media (max-width: 459px) { #pv { height: 520px; } }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="card" style="margin-bottom:10px">
+  <div class="plot" id="pv"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="Mean squared displacement along x">Déplacement quadratique moyen selon x</h4>
+    <div class="plot" id="pm"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Diffusion coefficient D(t) = ⟨Δx²⟩ / 2t">Coefficient de diffusion D(t) = ⟨Δx²⟩ / 2t</h4>
+    <div class="plot" id="pd"></div>
+  </div>
+</div>
+<div class="readout" id="ro" style="margin-top:8px"></div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script src="lib/restreinte.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  const TMAX = 60, DT = 0.1, NS = Math.round(TMAX / DT), N = 400, NVIS = 180, HAUT = 40;
+  const P = { D: 2.0, a: 10 };
+  let tt = 0;
+  const C_LIB = () => UI.css("--t-lcr"), C_PAR = () => UI.css("--c-rouge");
+
+  // Deux populations identiques au départ (mêmes positions, mêmes pas aléatoires) :
+  // l'une libre, l'autre entre deux parois réfléchissantes en x = ±a/2.
+  let XL, XP, YY, MSDL, MSDP;
+  function simuler() {
+    const rnd = DIFF.rng(17), st = Math.sqrt(2 * P.D * DT), h = P.a / 2;
+    XL = new Float32Array(N * (NS + 1)); XP = new Float32Array(N * (NS + 1)); YY = new Float32Array(N * (NS + 1));
+    MSDL = new Float32Array(NS + 1); MSDP = new Float32Array(NS + 1);
+    for (let i = 0; i < N; i++) {
+      let xl = (rnd() - 0.5) * P.a, xp = xl, y = (rnd() - 0.5) * HAUT;
+      const o = i * (NS + 1);
+      XL[o] = xl; XP[o] = xp; YY[o] = y;
+      for (let k = 1; k <= NS; k++) {
+        const dx = st * rnd.gauss(), dy = st * rnd.gauss();
+        xl += dx; xp += dx; y += dy;
+        for (let j = 0; j < 8 && (xp > h || xp < -h); j++) xp = xp > h ? 2 * h - xp : -2 * h - xp;
+        XL[o + k] = xl; XP[o + k] = xp; YY[o + k] = y;
+      }
+    }
+    for (let k = 0; k <= NS; k++) {
+      let sl = 0, sp = 0;
+      for (let i = 0; i < N; i++) { const o = i * (NS + 1); sl += (XL[o + k] - XL[o]) ** 2; sp += (XP[o + k] - XP[o]) ** 2; }
+      MSDL[k] = sl / N; MSDP[k] = sp / N;
+    }
+  }
+
+  // ------------------------------------------------------------ contrôles
+  const anim = new UI.Anim((dt) => {
+    tt += dt * TMAX / 10;
+    if (tt >= TMAX) { tt = TMAX; sT.set(tt, true); redraw(); return false; }
+    sT.set(tt, true); redraw();
+  });
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); tt = 0; sT.set(0, true); redraw(); anim.play(); }, "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps de diffusion t", "Diffusion time t"), min: 0, max: TMAX, step: DT, value: 0, unit: "ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { anim.pause(); tt = v; redraw(); } });
+  const sA = UI.slider("#ctl", { label: t("Distance entre les parois a", "Wall spacing a"), min: 4, max: 30, step: 1, value: P.a, unit: "µm", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.a = v; simuler(); redraw(); } });
+  const sD = UI.slider("#ctl", { label: t("D de l'eau libre, D₀", "Free-water D, D₀"), min: 0.5, max: 3, step: 0.1, value: P.D, unit: "µm²/ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.D = v; simuler(); redraw(); } });
+
+  // ------------------------------------------------------------ les deux boîtes
+  function boite(ctx, x0, y0, bw, bh, X, titre, col, parois) {
+    const k = Math.min(NS, Math.round(tt / DT)), vue = 44, sc = Math.min(bw / (2 * vue), (bh - 22) / HAUT);
+    const ox = x0 + bw / 2, oy = y0 + 22 + (bh - 22) / 2;
+    const PX = (x) => ox + sc * x, PY = (y) => oy - sc * y;
+    ctx.fillStyle = col; ctx.fillRect(x0 + 4, y0 + 4, 10, 10);
+    UI.text(ctx, titre, x0 + 19, y0 + 9, { color: UI.css("--ink"), size: 12.5, weight: "600" });
+    ctx.save(); ctx.beginPath(); ctx.rect(PX(-vue), PY(HAUT / 2), 2 * vue * sc, HAUT * sc); ctx.clip();
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(PX(-vue), PY(HAUT / 2), 2 * vue * sc, HAUT * sc);
+    // zone de départ commune (largeur a)
+    ctx.fillStyle = UI.css("--wash"); ctx.fillRect(PX(-P.a / 2), PY(HAUT / 2), P.a * sc, HAUT * sc);
+    if (parois) {
+      ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 3;
+      [-1, 1].forEach((s) => { ctx.beginPath(); ctx.moveTo(PX(s * P.a / 2), PY(HAUT / 2)); ctx.lineTo(PX(s * P.a / 2), PY(-HAUT / 2)); ctx.stroke(); });
+    }
+    const traces = [5, 61, 133];
+    const cols = [UI.css("--t-sb"), UI.css("--t-sg"), UI.css("--c-violet")];
+    traces.forEach((i, j) => {
+      const o = i * (NS + 1); ctx.strokeStyle = cols[j]; ctx.lineWidth = 1.4; ctx.beginPath();
+      for (let q = 0; q <= k; q++) { const px = PX(X[o + q]), py = PY(YY[o + q]); q ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+      ctx.stroke();
+    });
+    ctx.fillStyle = UI.css("--accent"); ctx.globalAlpha = 0.75;
+    for (let i = 0; i < NVIS; i++) { const o = i * (NS + 1) + k; ctx.beginPath(); ctx.arc(PX(X[o]), PY(YY[o]), 1.9, 0, 2 * Math.PI); ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.restore();
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(PX(-vue) + 1, PY(HAUT / 2) + 1, 2 * vue * sc - 2, HAUT * sc - 2);
+    const ex = PX(-vue) + 6, ey = PY(-HAUT / 2) - 8;
+    ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex + 10 * sc, ey); ctx.stroke();
+    UI.text(ctx, "10 µm", ex + 10 * sc + 4, ey, { color: UI.css("--ink"), size: 11, halo: true });
+  }
+  const cv = UI.canvas("#pv", (ctx, w, h) => {
+    const g = 12;
+    if (w >= 460) {
+      const bw = (w - g) / 2;
+      boite(ctx, 0, 0, bw, h, XL, t("Eau libre", "Free water"), C_LIB(), false);
+      boite(ctx, bw + g, 0, bw, h, XP, t("Entre deux parois distantes de a", "Between two walls a apart"), C_PAR(), true);
+    } else {
+      const bh = (h - g) / 2;
+      boite(ctx, 0, 0, w, bh, XL, t("Eau libre", "Free water"), C_LIB(), false);
+      boite(ctx, 0, bh + g, w, bh, XP, t("Entre deux parois distantes de a", "Between two walls a apart"), C_PAR(), true);
+    }
+  });
+
+  // ------------------------------------------------------------ courbes
+  const cm = UI.canvas("#pm", (ctx, w, h) => {
+    const top = Math.max(2 * P.D * TMAX * 1.05, 10);
+    pm.y = { min: 0, max: top, label: "⟨Δx²⟩ (µm²)" };
+    pm.frame(ctx, w, h);
+    pm.func((x) => 2 * P.D * x, { color: C_LIB(), width: 2 });
+    pm.func((x) => RES.msdPlans(x, P.D, P.a), { color: C_PAR(), width: 2 });
+    pm.hline(P.a * P.a / 6, { color: C_PAR(), dash: [3, 4], width: 1, label: "a²/6" });
+    const k = Math.min(NS, Math.round(tt / DT));
+    for (let j = 0; j <= k; j += 20) { pm.dot(j * DT, MSDL[j], { color: C_LIB(), r: 2.6 }); pm.dot(j * DT, MSDP[j], { color: C_PAR(), r: 2.6 }); }
+    pm.vline(tt, { color: UI.css("--ink"), width: 1 });
+  });
+  const pm = new UI.Plot(cm, { x: { min: 0, max: TMAX, label: "t (ms)" }, y: { min: 0, max: 1 }, pad: { l: 50, r: 12, t: 8, b: 34 } });
+  const cd = UI.canvas("#pd", (ctx, w, h) => {
+    pd.y = { min: 0, max: P.D * 1.15, label: "D(t) (µm²/ms)" };
+    pd.frame(ctx, w, h);
+    pd.func(() => P.D, { color: C_LIB(), width: 2 });
+    pd.func((x) => RES.dPlans(x, P.D, P.a), { color: C_PAR(), width: 2, n: 400 });
+    const k = Math.min(NS, Math.round(tt / DT));
+    for (let j = 20; j <= k; j += 20) { pd.dot(j * DT, MSDL[j] / (2 * j * DT), { color: C_LIB(), r: 2.6 }); pd.dot(j * DT, MSDP[j] / (2 * j * DT), { color: C_PAR(), r: 2.6 }); }
+    pd.vline(P.a * P.a / (2 * P.D), { color: UI.css("--muted"), dash: [2, 3], width: 1, label: "a²/2D₀", labelLeft: P.a * P.a / (2 * P.D) > TMAX * 0.7 });
+    pd.vline(tt, { color: UI.css("--ink"), width: 1 });
+  });
+  const pd = new UI.Plot(cd, { x: { min: 0, max: TMAX, label: "t (ms)" }, y: { min: 0, max: 1 }, pad: { l: 50, r: 12, t: 8, b: 34 } });
+
+  function legende() {
+    const sw = (c) => `<span class="sw" style="background:${c}"></span>`;
+    UI.$("#leg").innerHTML = `<span>${sw(C_LIB())}${t("eau libre", "free water")}</span><span>${sw(C_PAR())}${t("entre deux parois", "between two walls")}</span>` +
+      `<span class="note">${t("Bande claire : zone de départ commune, de largeur a. Mêmes positions de départ et mêmes pas au hasard dans les deux boîtes. Traits : théorie ; points : les 400 molécules simulées.", "Light band: common starting zone, of width a. Same starting positions and same random steps in both boxes. Lines: theory; dots: the 400 simulated molecules.")}</span>`;
+  }
+  UI.onTheme(legende);
+  function redraw() {
+    cv.redraw(); cm.redraw(); cd.redraw(); legende();
+    const k = Math.min(NS, Math.round(tt / DT)), tc = P.a * P.a / (2 * P.D);
+    const dl = k ? MSDL[k] / (2 * tt) : P.D, dp = k ? MSDP[k] / (2 * tt) : P.D;
+    UI.$("#ro").innerHTML = t(
+      `À t = ${UI.fmt(tt, 1)} ms : D libre = <b>${UI.fmt(dl, 2)}</b>, D entre parois = <b>${UI.fmt(dp, 2)}</b> µm²/ms (rapport ${UI.fmt(dp / dl, 2)}) · distance libre √(2D₀t) = ${UI.fmt(Math.sqrt(2 * P.D * tt), 1)} µm pour a = ${UI.fmt(P.a, 0)} µm · temps de traversée a²/2D₀ = ${UI.fmt(tc, 0)} ms`,
+      `At t = ${UI.fmt(tt, 1)} ms: free D = <b>${UI.fmt(dl, 2)}</b>, D between walls = <b>${UI.fmt(dp, 2)}</b> µm²/ms (ratio ${UI.fmt(dp / dl, 2)}) · free distance √(2D₀t) = ${UI.fmt(Math.sqrt(2 * P.D * tt), 1)} µm for a = ${UI.fmt(P.a, 0)} µm · crossing time a²/2D₀ = ${UI.fmt(tc, 0)} ms`);
+    let step, txt;
+    if (tt < 0.15 * tc) {
+      step = t("Temps courts", "Short times");
+      txt = t("Les molécules ont parcouru bien moins que la largeur a. Seules celles qui partaient tout près d'une paroi l'ont touchée : les deux boîtes se ressemblent encore et les deux valeurs de D sont proches.",
+              "The molecules have travelled much less than the width a. Only those that started right next to a wall have hit it: the two boxes still look alike and the two values of D are close.");
+    } else if (tt < 2 * tc) {
+      step = t("Les parois se font sentir", "The walls are felt");
+      txt = t("La distance parcourue devient comparable à a. À gauche le nuage continue de s'élargir ; à droite il bute contre les parois, le déplacement quadratique moyen s'infléchit et D(t) baisse.",
+              "The distance travelled becomes comparable to a. On the left the cloud keeps widening; on the right it runs into the walls, the mean squared displacement bends over and D(t) falls.");
+    } else {
+      step = t("Temps longs", "Long times");
+      txt = t("Chaque molécule a exploré toute la largeur. À droite, le déplacement quadratique moyen plafonne à a²/6 et D(t) décroît comme a²/12t : il ne renseigne plus sur D₀ mais sur la taille du compartiment. À gauche, rien n'a changé : D reste égal à D₀.",
+              "Each molecule has explored the whole width. On the right, the mean squared displacement levels off at a²/6 and D(t) falls like a²/12t: it no longer reports on D₀ but on the size of the compartment. On the left nothing has changed: D stays equal to D₀.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  simuler(); redraw();
+  window.__etat = (o, temps) => { anim.pause(); Object.assign(P, o); sA.set(P.a, true); sD.set(P.D, true); simuler(); tt = temps == null ? TMAX : temps; sT.set(tt, true); redraw(); };
+})();
+</script>
+</body>
+</html>
