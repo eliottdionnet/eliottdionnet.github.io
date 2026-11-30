@@ -81,7 +81,8 @@ ce qui est {eq}`eq-r-signal`.
 ### Avec des impulsions brèves
 
 Si les lobes sont très courts, chacun photographie la position des molécules. La phase vaut alors
-$q\,\Delta x$, avec $q = \gamma G\delta$, et $E = \langle e^{iq\Delta x}\rangle$. On développe
+$q\,\Delta x$, avec $q = \gamma G\delta$, et le signal normalisé $E = S/S_0$, la fraction de signal qui reste, vaut
+$E = \langle e^{iq\Delta x}\rangle$. On développe
 l'exponentielle. Les moments impairs sont nuls, car un déplacement vers la droite est aussi probable
 qu'un déplacement vers la gauche :
 

@@ -422,7 +422,8 @@ $a^2/12$. If they depart from it, the long times have not been reached yet.
 > and what happens when water moves from one to another?
 
 A voxel contains millions of cells, axons and corridors. If water does not move from one
-compartment to another during the measurement, the signal is the sum of the contributions of each
+compartment to another during the measurement, the normalised signal $E(b) = S(b)/S_0$, that is the
+fraction of signal left after diffusion weighting, is the sum of the contributions of each
 compartment $i$, weighted by its water fraction $f_i$,
 
 ```{math}
@@ -489,7 +490,7 @@ permeability of the membranes ([appendix C](#sec-c-echange-en)).
 
 ### Data fitting
 
-Two models are common. Both describe the normalised signal $E(b) = S(b)/S_0$ as a function of $b$,
+Two models are common. Both describe the normalised signal $E(b)$ as a function of $b$,
 but they do not make the same assumptions.
 
 1. A single exponential, the model of the ADC map,

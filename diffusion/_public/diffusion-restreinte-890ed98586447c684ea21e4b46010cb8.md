@@ -432,8 +432,9 @@ s'ils s'en écartent, on n'est pas encore aux temps longs.
 > que se passe-t-il quand l'eau passe de l'une à l'autre ?
 
 Un voxel contient des millions de cellules, d'axones et de couloirs. Si l'eau ne passe pas d'un
-compartiment à l'autre pendant la mesure, le signal est la somme des contributions de chaque
-compartiment $i$, pondérées par sa fraction d'eau $f_i$,
+compartiment à l'autre pendant la mesure, le signal normalisé $E(b) = S(b)/S_0$, c'est-à-dire la
+fraction de signal qui reste après la pondération en diffusion, est la somme des contributions de
+chaque compartiment $i$, pondérées par sa fraction d'eau $f_i$,
 
 ```{math}
 :label: eq-r-somme
@@ -499,7 +500,7 @@ perméabilité des membranes ([annexe C](#sec-c-echange)).
 
 ### Ajustement des données
 
-Deux modèles sont courants. Ils décrivent tous les deux le signal normalisé $E(b) = S(b)/S_0$ en
+Deux modèles sont courants. Ils décrivent tous les deux le signal normalisé $E(b)$ en
 fonction de $b$, mais ils ne font pas les mêmes hypothèses.
 
 1. Une seule exponentielle, le modèle de la carte d'ADC,

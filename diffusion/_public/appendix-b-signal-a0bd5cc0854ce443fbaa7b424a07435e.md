@@ -80,7 +80,8 @@ which is {eq}`eq-r-signal-en`.
 ### With brief pulses
 
 If the lobes are very short, each one takes a snapshot of the position of the molecules. The phase
-is then $q\,\Delta x$, with $q = \gamma G\delta$, and $E = \langle e^{iq\Delta x}\rangle$. We expand
+is then $q\,\Delta x$, with $q = \gamma G\delta$, and the normalised signal $E = S/S_0$, the fraction of signal left, equals
+$E = \langle e^{iq\Delta x}\rangle$. We expand
 the exponential. The odd moments are zero, since a displacement to the right is as likely as a
 displacement to the left:
 
