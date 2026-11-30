@@ -1040,3 +1040,10 @@ whereas the size of the tumour often decreases only after several weeks. This is
 diffusion an early marker of response to treatment, and what motivates the methods that measure the
 size and density of tumour cells {cite:p}`jiang2017`.
 :::
+
+:::{note} Use of AI
+This book was made with the help of Claude (Anthropic), an artificial intelligence assistant, which
+wrote much of the text and programmed the interactive figures at my request. I chose the direction
+of the topic and the structure, reviewed everything, requested the corrections and prepared the
+presentation.
+:::
