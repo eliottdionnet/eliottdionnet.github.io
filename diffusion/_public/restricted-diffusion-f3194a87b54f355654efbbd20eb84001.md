@@ -1043,7 +1043,5 @@ size and density of tumour cells {cite:p}`jiang2017`.
 
 :::{note} Use of AI
 This book was made with the help of Claude (Anthropic), an artificial intelligence assistant, which
-wrote much of the text and programmed the interactive figures at my request. I chose the direction
-of the topic and the structure, reviewed everything, requested the corrections and prepared the
-presentation.
+wrote much of the text and programmed the interactive figures at my request.
 :::

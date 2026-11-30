@@ -1057,7 +1057,5 @@ taille et la densité des cellules d'une tumeur {cite:p}`jiang2017`.
 
 :::{note} Utilisation de l'IA
 Ce livre a été réalisé avec l'aide de Claude (Anthropic), un assistant d'intelligence artificielle,
-qui a rédigé une grande partie du texte et programmé les figures interactives à ma demande. J'ai
-choisi l'orientation du sujet et la structure, relu l'ensemble, demandé les corrections et préparé
-la présentation.
+qui a rédigé une grande partie du texte et programmé les figures interactives à ma demande.
 :::
