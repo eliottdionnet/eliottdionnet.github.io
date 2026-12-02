@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="lib/style.css">
 <style>
   #chr { height: 84px; } #ps { height: 200px; } #pv { height: 190px; } #pt { height: 190px; }
-  @media (max-width: 620px) { #ps { height: 200px; } }
+  @media (max-width: 660px) { #ps { height: 200px; } }
 </style>
 </head>
 <body>
@@ -127,7 +127,8 @@
       ctx.beginPath(); ctx.moveTo(X(v), yl + r + 19); ctx.lineTo(X(v), yl + r + 25); ctx.stroke();
       UI.text(ctx, String(v).replace("-", "−"), X(v), yl + r + 34, { align: "center", color: UI.css("--muted"), size: 10.5 });
     });
-    UI.text(ctx, t("position (µm)", "position (µm)"), X(xmax), yl + r + 34, { align: "right", color: UI.css("--muted"), size: 10.5 });
+    // sur un écran étroit, l'étiquette passe sous les graduations pour ne pas les recouvrir
+    UI.text(ctx, t("position (µm)", "position (µm)"), X(xmax), yl + r + (w < 420 ? 49 : 34), { align: "right", color: UI.css("--muted"), size: 10.5 });
     // les spins qui ont bougé sont dessinés en dernier, pour que leur flèche reste visible
     const ordre = [...Array(N).keys()].sort((a, b) => Math.abs(XS[a][k] - X0[a]) - Math.abs(XS[b][k] - X0[b]));
     for (const i of ordre) {

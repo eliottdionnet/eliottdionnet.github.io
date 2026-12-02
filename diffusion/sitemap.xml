@@ -5,6 +5,15 @@
     <loc>http://pre.render</loc>
   </url>
   <url>
+    <loc>http://pre.render/sequence-diffusion</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/signal-adc</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/tenseur-diffusion</loc>
+  </url>
+  <url>
     <loc>http://pre.render/diffusion-restreinte</loc>
   </url>
   <url>
@@ -17,6 +26,24 @@
     <loc>http://pre.render/annexe-c-q-kurtosis</loc>
   </url>
   <url>
+    <loc>http://pre.render/annexe-d-marche-aleatoire</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/annexe-e-bloch-torrey</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/annexe-f-tenseur</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/diffusion-sequence</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/signal-and-adc</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/diffusion-tensor</loc>
+  </url>
+  <url>
     <loc>http://pre.render/restricted-diffusion</loc>
   </url>
   <url>
@@ -27,5 +54,14 @@
   </url>
   <url>
     <loc>http://pre.render/appendix-c-q-kurtosis</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/appendix-d-random-walk</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/appendix-e-bloch-torrey</loc>
+  </url>
+  <url>
+    <loc>http://pre.render/appendix-f-tensor</loc>
   </url>
 </urlset>

@@ -1,0 +1,85 @@
+/* ==========================================================================
+   Feuille générée par outils/hauteurs.py — ne pas modifier à la main.
+   Neutralise le ratio 5:3 imposé aux iframes par le thème MyST et donne à
+   chaque figure interactive (classe .fig-<nom>) sa hauteur réelle.
+   ========================================================================== */
+figure[class*="fig-"] .relative.inline-block { padding-bottom: 0 !important; }
+figure[class*="fig-"] iframe { border-radius: 10px; }
+
+figure.fig-irm-diffusion .relative.inline-block { height: 652px !important; }
+figure.fig-irm-diffusion-intro .relative.inline-block { height: 491px !important; }
+figure.fig-valeur-b .relative.inline-block { height: 704px !important; }
+figure.fig-phase-diffusion .relative.inline-block { height: 776px !important; }
+figure.fig-sept-spins .relative.inline-block { height: 839px !important; }
+figure.fig-marche-aleatoire .relative.inline-block { height: 631px !important; }
+figure.fig-ajustement-adc .relative.inline-block { height: 589px !important; }
+figure.fig-tenseur .relative.inline-block { height: 622px !important; }
+figure.fig-dti-fantome .relative.inline-block { height: 682px !important; }
+figure.fig-diffraction .relative.inline-block { height: 733px !important; }
+figure.fig-tissu-avc .relative.inline-block { height: 719px !important; }
+figure.fig-somme-phaseurs .relative.inline-block { height: 762px !important; }
+figure.fig-helice-bloch-torrey .relative.inline-block { height: 775px !important; }
+figure.fig-libre-parois .relative.inline-block { height: 808px !important; }
+figure.fig-dt-regimes .relative.inline-block { height: 714px !important; }
+figure.fig-gpa-adc .relative.inline-block { height: 735px !important; }
+figure.fig-echange .relative.inline-block { height: 698px !important; }
+figure.fig-diametre-axone .relative.inline-block { height: 784px !important; }
+figure.fig-ajustement-dt .relative.inline-block { height: 1164px !important; }
+figure.fig-ajustement-kurtosis .relative.inline-block { height: 1251px !important; }
+figure.fig-ex-trois-milieux .relative.inline-block { height: 1057px !important; }
+figure.fig-ex-pore-mystere .relative.inline-block { height: 739px !important; }
+figure.fig-ex-pore-mystere-court .relative.inline-block { height: 789px !important; }
+figure.fig-ex-moyenne-lobe .relative.inline-block { height: 975px !important; }
+figure.fig-ex-forme-mystere .relative.inline-block { height: 996px !important; }
+figure.fig-ex-kurtosis .relative.inline-block { height: 1096px !important; }
+figure.fig-ex-echange .relative.inline-block { height: 932px !important; }
+figure.fig-ex-concevoir .relative.inline-block { height: 1067px !important; }
+figure.fig-sequence-phase .relative.inline-block { height: 872px !important; }
+figure.fig-classe-chante .relative.inline-block { height: 890px !important; }
+figure.fig-kurtosis-sens .relative.inline-block { height: 668px !important; }
+figure.fig-avc-sequences .relative.inline-block { height: 1007px !important; }
+figure.fig-ex-enquete .relative.inline-block { height: 1724px !important; }
+figure.fig-ex-reglage-sequence .relative.inline-block { height: 981px !important; }
+figure.fig-ex-deux-lesions .relative.inline-block { height: 914px !important; }
+figure.fig-ex-directions-tenseur .relative.inline-block { height: 949px !important; }
+figure.fig-coureurs-piste .relative.inline-block { height: 1071px !important; }
+
+@media (max-width: 639px) {
+  figure.fig-irm-diffusion .relative.inline-block { height: 831px !important; }
+  figure.fig-irm-diffusion-intro .relative.inline-block { height: 643px !important; }
+  figure.fig-valeur-b .relative.inline-block { height: 883px !important; }
+  figure.fig-phase-diffusion .relative.inline-block { height: 1234px !important; }
+  figure.fig-sept-spins .relative.inline-block { height: 1200px !important; }
+  figure.fig-marche-aleatoire .relative.inline-block { height: 1154px !important; }
+  figure.fig-ajustement-adc .relative.inline-block { height: 1075px !important; }
+  figure.fig-tenseur .relative.inline-block { height: 1153px !important; }
+  figure.fig-dti-fantome .relative.inline-block { height: 761px !important; }
+  figure.fig-diffraction .relative.inline-block { height: 1005px !important; }
+  figure.fig-tissu-avc .relative.inline-block { height: 1698px !important; }
+  figure.fig-somme-phaseurs .relative.inline-block { height: 1402px !important; }
+  figure.fig-helice-bloch-torrey .relative.inline-block { height: 1264px !important; }
+  figure.fig-libre-parois .relative.inline-block { height: 1640px !important; }
+  figure.fig-dt-regimes .relative.inline-block { height: 951px !important; }
+  figure.fig-gpa-adc .relative.inline-block { height: 1430px !important; }
+  figure.fig-echange .relative.inline-block { height: 1329px !important; }
+  figure.fig-diametre-axone .relative.inline-block { height: 1104px !important; }
+  figure.fig-ajustement-dt .relative.inline-block { height: 1684px !important; }
+  figure.fig-ajustement-kurtosis .relative.inline-block { height: 2029px !important; }
+  figure.fig-ex-trois-milieux .relative.inline-block { height: 1885px !important; }
+  figure.fig-ex-pore-mystere .relative.inline-block { height: 1223px !important; }
+  figure.fig-ex-pore-mystere-court .relative.inline-block { height: 1363px !important; }
+  figure.fig-ex-moyenne-lobe .relative.inline-block { height: 1719px !important; }
+  figure.fig-ex-forme-mystere .relative.inline-block { height: 1468px !important; }
+  figure.fig-ex-kurtosis .relative.inline-block { height: 1924px !important; }
+  figure.fig-ex-echange .relative.inline-block { height: 1458px !important; }
+  figure.fig-ex-concevoir .relative.inline-block { height: 1590px !important; }
+  figure.fig-sequence-phase .relative.inline-block { height: 1359px !important; }
+  figure.fig-classe-chante .relative.inline-block { height: 1376px !important; }
+  figure.fig-kurtosis-sens .relative.inline-block { height: 905px !important; }
+  figure.fig-avc-sequences .relative.inline-block { height: 909px !important; }
+  figure.fig-ex-enquete .relative.inline-block { height: 2614px !important; }
+  figure.fig-ex-reglage-sequence .relative.inline-block { height: 1464px !important; }
+  figure.fig-ex-deux-lesions .relative.inline-block { height: 1263px !important; }
+  figure.fig-ex-directions-tenseur .relative.inline-block { height: 1680px !important; }
+  figure.fig-coureurs-piste .relative.inline-block { height: 1650px !important; }
+}

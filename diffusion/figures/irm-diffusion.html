@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="lib/style.css">
 <style>
   #img { height: 330px; }
-  @media (max-width: 620px) { #img { height: 240px; } }
+  @media (max-width: 660px) { #img { height: 240px; } }
 </style>
 </head>
 <body>
@@ -26,7 +26,7 @@
   const t = UI.t;
   // ?mode=intro (chapitre 1) : la valeur de b n'est pas encore expliquée. On remplace le curseur de b
   // par un simple interrupteur « gradients éteints / allumés » (b = 0 ou 1000) et on cache TE.
-  // Sans paramètre (chapitre 4) : curseurs de b et de TE, et parcours guidé complet.
+  // Sans paramètre (chapitre 2) : curseurs de b et de TE, et parcours guidé complet.
   const INTRO = UI.param("mode") === "intro";
   const B_ON = 1000;
   const P = { b: B_ON, TE: 80, lesion: "avc" };

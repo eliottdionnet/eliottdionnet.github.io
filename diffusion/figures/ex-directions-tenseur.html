@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Finding the fibres">Trouver les fibres</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #pp, #pc { height: 250px; }
+</style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div id="q1"></div>
+<div class="controls" id="ctl" style="margin-top:8px"></div>
+<div class="presets" id="btn"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="Seen from above: gradient and measured ADC">Vu de dessus : gradient et ADC mesurés</h4>
+    <div class="plot" id="pp"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Measured ADC versus gradient direction">ADC mesuré selon la direction du gradient</h4>
+    <div class="plot" id="pc"></div>
+  </div>
+</div>
+<div class="readout" id="ro"></div>
+<div id="q2"></div>
+<div id="q3"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Un faisceau de fibres dans le plan de l'image, d'angle θ0 (caché) avec l'axe x.
+  // ADC(θ) = λ∥ cos²(θ − θ0) + λ⊥ sin²(θ − θ0) ; selon z, ADC = λ⊥ (symétrie de cylindre).
+  // FA = √(3/2) · ‖λ − MD‖ / ‖λ‖ avec λ = (λ∥, λ⊥, λ⊥).
+  const V = { th0: 135, lp: 1.5, lt: 0.4 };
+  const P = { th: 0, mes: [], choix: null, okDir: false, okFA: false, tirage: 0 };
+  let rnd = DEFI.rng(7);
+  const rad = (d) => d * Math.PI / 180;
+  const adc = (th) => { const c = Math.cos(rad(th - V.th0)); return V.lp * c * c + V.lt * (1 - c * c); };
+  const fa = () => { const l = [V.lp, V.lt, V.lt], m = (l[0] + l[1] + l[2]) / 3; return Math.sqrt(1.5 * l.reduce((s, x) => s + (x - m) ** 2, 0) / l.reduce((s, x) => s + x * x, 0)); };
+  const md = () => (V.lp + 2 * V.lt) / 3;
+  const revele = () => P.okDir;
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  function mesurer(th) { P.mes.push([th, Math.max(0.01, adc(th) + 0.015 * gauss())]); maj(); }
+
+  // ------------------------------------------------------------ question 1
+  const q1 = DEFI.choix("#q1", {
+    question: t("<b>① Prédisez d'abord.</b> Un gradient selon x et un gradient selon y donnent le même ADC, 0,95 × 10⁻³ mm²/s. Qu'en concluez-vous ?",
+                "<b>① Predict first.</b> A gradient along x and a gradient along y give the same ADC, 0.95 × 10⁻³ mm²/s. What do you conclude?"),
+    options: [["iso", t("le tissu est isotrope dans le plan", "the tissue is isotropic in the plane")], ["45", t("on ne peut pas savoir, les fibres sont peut-être en diagonale", "one cannot tell, the fibres may be diagonal")], ["z", t("les fibres sont selon z", "the fibres are along z")]],
+    bonne: "45",
+    explication: (v, ok) => ok ? t("Oui. Des fibres à 45° ou à 135° font le même angle avec x et avec y, donc donnent le même ADC selon les deux. Mesurez selon x et y pour le constater, puis cherchez ailleurs.", "Yes. Fibres at 45° or 135° make the same angle with x and with y, so they give the same ADC along both. Measure along x and y to see it, then look elsewhere.")
+                               : t("Attention. Des fibres en diagonale font le même angle avec x et avec y. Elles donnent donc le même ADC selon les deux, sans que le tissu soit isotrope. Mesurez selon x et y, puis dans d'autres directions.", "Careful. Diagonal fibres make the same angle with x and with y. They therefore give the same ADC along both, without the tissue being isotropic. Measure along x and y, then in other directions."),
+    onChoix: (v) => { P.choix = v; maj(); },
+  });
+
+  // ------------------------------------------------------------- contrôles
+  const sTh = UI.slider("#ctl", { label: t("Direction du gradient θ (depuis l'axe x)", "Gradient direction θ (from the x axis)"), min: 0, max: 179, step: 1, value: 0, unit: "°", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.th = v; maj(); } });
+  UI.button("#btn", t("Mesurer dans cette direction", "Measure along this direction"), () => mesurer(P.th), "btn primary");
+  UI.button("#btn", t("Selon x", "Along x"), () => { P.th = 0; sTh.set(0, true); mesurer(0); });
+  UI.button("#btn", t("Selon y", "Along y"), () => { P.th = 90; sTh.set(90, true); mesurer(90); });
+  UI.button("#btn", t("Effacer les mesures", "Clear measurements"), () => { P.mes = []; maj(); });
+  UI.button("#btn", t("Nouveau voxel", "New voxel"), () => {
+    P.tirage++; rnd = DEFI.rng(100 + P.tirage);
+    V.th0 = Math.round(180 * rnd()); V.lp = 1.2 + 0.6 * rnd(); V.lt = 0.25 + 0.25 * rnd();
+    P.mes = []; P.okDir = P.okFA = false; q2.reset(); q3.reset(); maj();
+  });
+
+  // ------------------------------------------------------------------ tracés
+  const AX = 2.0;
+  const cp = UI.canvas("#pp", (ctx, w, h) => {
+    const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 14, k = R / AX;
+    const X = (a, r) => cx + r * k * Math.cos(rad(a)), Y = (a, r) => cy - r * k * Math.sin(rad(a));
+    ctx.strokeStyle = UI.css("--grid"); ctx.lineWidth = 1;
+    for (const r of [0.5, 1, 1.5, 2]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 2 * Math.PI); ctx.stroke(); }
+    ctx.strokeStyle = UI.css("--axis");
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+    UI.text(ctx, "x", cx + R + 4, cy, { size: 11, color: UI.css("--muted") });
+    UI.text(ctx, "y", cx + 6, cy - R + 2, { size: 11, color: UI.css("--muted") });
+    UI.text(ctx, "1", X(0, 1) + 2, cy + 9, { size: 10, color: UI.css("--muted") });
+    UI.text(ctx, "2", X(0, 2) - 8, cy + 9, { size: 10, color: UI.css("--muted") });
+    if (revele()) {
+      // fibres et courbe vraie ADC(θ)
+      ctx.strokeStyle = UI.css("--t-sb"); ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]);
+      for (const d of [-0.5, 0, 0.5]) {
+        const ox = d * k * Math.sin(rad(V.th0)), oy = d * k * Math.cos(rad(V.th0));
+        ctx.beginPath(); ctx.moveTo(X(V.th0, -AX) + ox, Y(V.th0, -AX) + oy); ctx.lineTo(X(V.th0, AX) + ox, Y(V.th0, AX) + oy); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = UI.css("--accent"); ctx.lineWidth = 2; ctx.beginPath();
+      for (let a = 0; a <= 360; a += 2) { const r = adc(a); a ? ctx.lineTo(X(a, r), Y(a, r)) : ctx.moveTo(X(a, r), Y(a, r)); }
+      ctx.stroke();
+    }
+    for (const [a, r] of P.mes) for (const s of [0, 180]) {
+      ctx.fillStyle = UI.css("--ink"); ctx.beginPath(); ctx.arc(X(a + s, r), Y(a + s, r), 4, 0, 2 * Math.PI); ctx.fill();
+    }
+    UI.arrow(ctx, cx, cy, X(P.th, 1.75), Y(P.th, 1.75), UI.css("--c-rouge"), 2.4, 10);
+    UI.text(ctx, "G", X(P.th, 1.9), Y(P.th, 1.9), { align: "center", size: 12, weight: "700", color: UI.css("--c-rouge") });
+  });
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    pc.frame(ctx, w, h);
+    if (revele()) pc.func((a) => adc(a), { color: UI.css("--accent"), width: 2 });
+    pc.vline(P.th, { color: UI.css("--c-rouge"), width: 1.2, dash: [4, 3] });
+    for (const [a, r] of P.mes) pc.dot(a, r, { color: UI.css("--ink") });
+  });
+  const pc = new UI.Plot(cc, { x: { min: 0, max: 180, ticks: [0, 45, 90, 135, 180], label: t("θ (°)", "θ (°)") }, y: { min: 0, max: AX, label: "ADC (10⁻³ mm²/s)" }, pad: { l: 44, r: 12, t: 10, b: 36 } });
+
+  // ------------------------------------------------------------ lecture
+  function maj() {
+    const n = P.mes.length, der = P.mes[n - 1];
+    UI.$("#ro").innerHTML = (n ? t(`${n} direction${n > 1 ? "s" : ""} mesurée${n > 1 ? "s" : ""}. Dernière : θ = ${UI.fmt(der[0], 0)}°, ADC = <b>${UI.fmt(der[1], 2)}</b> × 10⁻³ mm²/s. `, `${n} direction${n > 1 ? "s" : ""} measured. Last: θ = ${UI.fmt(der[0], 0)}°, ADC = <b>${UI.fmt(der[1], 2)}</b> × 10⁻³ mm²/s. `)
+                                 : t("Aucune mesure pour l'instant. Choisissez une direction et cliquez sur « Mesurer ». ", "No measurement yet. Choose a direction and click “Measure along this direction”. "))
+      + t(`Selon z, perpendiculaire à l'image, l'ADC vaut <b>${UI.fmt(V.lt, 2)}</b>.`, `Along z, perpendicular to the image, the ADC is <b>${UI.fmt(V.lt, 2)}</b>.`)
+      + (revele() ? t(` · Vrai voxel : λ∥ = ${UI.fmt(V.lp, 2)}, λ⊥ = ${UI.fmt(V.lt, 2)}, fibres à ${UI.fmt(V.th0, 0)}°, MD = ${UI.fmt(md(), 2)}.`, ` · True voxel: λ∥ = ${UI.fmt(V.lp, 2)}, λ⊥ = ${UI.fmt(V.lt, 2)}, fibres at ${UI.fmt(V.th0, 0)}°, MD = ${UI.fmt(md(), 2)}.`) : "");
+    cp.redraw(); cc.redraw();
+    const e = [t("① Prédire", "① Predict"), t("② Trouver la direction", "② Find the direction"), t("③ Calculer la FA", "③ Compute the FA")];
+    const cur = !P.choix ? 0 : !P.okDir ? 1 : 2;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+
+  // ------------------------------------------------------------ questions 2 et 3
+  const q2 = DEFI.reponse("#q2", { label: t("<b>② Direction des fibres</b> dans le plan, entre 0 et 180°", "<b>② Direction of the fibres</b> in the plane, between 0 and 180°"), unit: "°",
+    verifier: (v) => {
+      const d = Math.abs(((v - V.th0) % 180 + 270) % 180 - 90);
+      if (d <= 6) return { ok: true, msg: t(`Oui, ${UI.fmt(V.th0, 0)}°. C'est la direction où l'ADC est le plus grand. Les fibres et la vraie courbe ADC(θ) sont maintenant tracées.`, `Yes, ${UI.fmt(V.th0, 0)}°. It is the direction where the ADC is largest. The fibres and the true ADC(θ) curve are now drawn.`) };
+      if (Math.abs(d - 90) <= 6) return { ok: false, msg: t("C'est la direction où l'ADC est le plus petit. Les fibres sont-elles dans cette direction, ou en travers ?", "That is the direction where the ADC is smallest. Are the fibres along it, or across it?") };
+      return { ok: false, msg: t("Pas encore. Mesurez dans plusieurs directions et cherchez celle où l'eau diffuse le plus vite.", "Not yet. Measure in several directions and look for the one where water diffuses fastest.") };
+    },
+    onVerifie: (ok) => { if (ok) { P.okDir = true; maj(); } } });
+  const q3 = DEFI.reponse("#q3", { label: t("<b>③ Anisotropie fractionnelle</b> du voxel, avec λ₁ = λ∥ et λ₂ = λ₃ = λ⊥", "<b>③ Fractional anisotropy</b> of the voxel, with λ₁ = λ∥ and λ₂ = λ₃ = λ⊥"), unit: "",
+    verifier: (v) => {
+      const vrai = fa();
+      if (Math.abs(v - vrai) <= 0.04) return { ok: true, msg: t(`Oui, FA ≈ ${UI.fmt(vrai, 2)}. Avec seulement x, y et z, vous auriez trouvé la bonne MD, mais pas cette FA.`, `Yes, FA ≈ ${UI.fmt(vrai, 2)}. With only x, y and z, you would have found the right MD, but not this FA.`) };
+      if (v > 1 || v < 0) return { ok: false, msg: t("La FA est comprise entre 0 et 1.", "The FA lies between 0 and 1.") };
+      return { ok: false, msg: t("Prenez λ∥ = l'ADC le plus grand, λ⊥ = l'ADC selon z, calculez MD puis FA = √(3/2) · √(Σ(λᵢ − MD)²) / √(Σλᵢ²).", "Take λ∥ = the largest ADC, λ⊥ = the ADC along z, compute MD then FA = √(3/2) · √(Σ(λᵢ − MD)²) / √(Σλᵢ²).") };
+    },
+    onVerifie: (ok) => { if (ok) { P.okFA = true; maj(); } } });
+  DEFI.solution("#sol", () => {
+    const l = [V.lp, V.lt, V.lt], m = md();
+    return t(`Selon x et y, ADC = (λ∥ + λ⊥)/2 = ${UI.fmt((V.lp + V.lt) / 2, 2)} si les fibres sont en diagonale, d'où le piège. L'ADC est maximal, ${UI.fmt(V.lp, 2)}, pour θ = ${UI.fmt(V.th0, 0)}°, la direction des fibres, et minimal, ${UI.fmt(V.lt, 2)}, à 90° de là. Avec λ = (${l.map((x) => UI.fmt(x, 2)).join(" ; ")}), MD = ${UI.fmt(m, 2)} et FA = √(3/2) · √(${UI.fmt((V.lp - m) ** 2, 3)} + 2 × ${UI.fmt((V.lt - m) ** 2, 3)}) / √(${UI.fmt(V.lp * V.lp + 2 * V.lt * V.lt, 3)}) ≈ ${UI.fmt(fa(), 2)}.`,
+             `Along x and y, ADC = (λ∥ + λ⊥)/2 = ${UI.fmt((V.lp + V.lt) / 2, 2)} if the fibres are diagonal, hence the trap. The ADC is largest, ${UI.fmt(V.lp, 2)}, for θ = ${UI.fmt(V.th0, 0)}°, the direction of the fibres, and smallest, ${UI.fmt(V.lt, 2)}, at 90° from it. With λ = (${l.map((x) => UI.fmt(x, 2)).join("; ")}), MD = ${UI.fmt(m, 2)} and FA = √(3/2) · √(${UI.fmt((V.lp - m) ** 2, 3)} + 2 × ${UI.fmt((V.lt - m) ** 2, 3)}) / √(${UI.fmt(V.lp * V.lp + 2 * V.lt * V.lt, 3)}) ≈ ${UI.fmt(fa(), 2)}.`);
+  });
+
+  maj();
+  window.__etat = (o) => {
+    if (o.mes) { P.mes = []; o.mes.forEach((a) => P.mes.push([a, adc(a)])); }
+    if (o.th != null) { P.th = o.th; sTh.set(o.th, true); }
+    if (o.choix) q1.choisir(o.choix);
+    if (o.revele) P.okDir = true;
+    maj();
+  };
+})();
+</script>
+</body>
+</html>

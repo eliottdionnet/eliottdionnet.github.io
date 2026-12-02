@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Setting up the sequence">Régler la séquence</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #ps { height: 240px; }
+  .jauge { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; margin-top: 6px; }
+  .jauge span { padding: 2px 9px; border-radius: 6px; border: 1px solid var(--border); }
+  .jauge .ok { border-color: var(--t-mu); color: var(--t-mu); font-weight: 600; }
+  .jauge .ko { border-color: var(--c-rouge); color: var(--c-rouge); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div id="q1"></div>
+<div class="controls" id="mach" style="margin-top:8px"></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="The sequence you are playing (simplified diagram)">La séquence que vous jouez (schéma simplifié)</h4>
+  <div class="plot" id="ps"></div>
+</div>
+<div class="jauge" id="jauge"></div>
+<div class="readout" id="ro" style="margin-top:6px"></div>
+<div class="defi-fb" id="fb"></div>
+<div id="q3"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Séquence de Stejskal-Tanner simplifiée. Temps en ms.
+  //   90° en t = 0 ; premier lobe de A0 à A0 + δ ; second lobe de A0 + Δ à A0 + Δ + δ ;
+  //   écho en TE = Δ + δ + 2·A0 ; le 180° est au milieu de l'intervalle entre les lobes, en TE/2.
+  //   Le 180° dure T180 = 5 ms, d'où la contrainte Δ ≥ δ + 5.
+  //   b = γ² G² δ² (Δ − δ/3), avec γ = 2,6752·10⁸ rad·s⁻¹·T⁻¹.
+  const A0 = 5, T180 = 5, GAMMA = 2.6752e8, T2SB = 80, CIBLE_B = 1000, CIBLE_TE = 60;
+  const P = { gmax: 40, G: 40, d: 10, D: 40, choix: null, reussi40: false };
+  const bval = (G, d, D) => GAMMA ** 2 * (G * 1e-3) ** 2 * (d * 1e-3) ** 2 * ((D - d / 3) * 1e-3) / 1e6;   // s/mm²
+  const te = (d, D) => D + d + 2 * A0;
+  const possible = () => P.D >= P.d + T180;
+  // TE minimal pour b ≥ 1000 s/mm², avec Δ = δ + 5 ms (le plus court possible) et G = gmax
+  function teMin(gmax) {
+    let lo = 1, hi = 60;
+    for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (bval(gmax, m, m + T180) >= CIBLE_B) hi = m; else lo = m; }
+    return te(hi, hi + T180);
+  }
+  const TEMIN = { 40: teMin(40), 80: teMin(80) };
+
+  // ------------------------------------------------------------ question 1
+  const q1 = DEFI.choix("#q1", {
+    question: t("<b>① Prédisez d'abord.</b> Pour atteindre b = 1000 s/mm² avec le temps d'écho le plus court, vaut-il mieux…",
+                "<b>① Predict first.</b> To reach b = 1000 s/mm² with the shortest echo time, is it better to use…"),
+    options: [["longs", t("des lobes longs et rapprochés", "long lobes close together")], ["courts", t("des lobes courts et éloignés", "short lobes far apart")], ["pareil", t("c'est pareil", "it makes no difference")]],
+    bonne: "longs",
+    explication: (v, ok) => ok ? t("Bonne intuition. b grandit comme δ², mais seulement comme Δ, alors que le TE grandit autant avec les deux. Vérifiez-le avec les curseurs.", "Good intuition. b grows as δ², but only as Δ, whereas TE grows as much with both. Check it with the sliders.")
+                               : t("Essayez avec les curseurs : comparez l'effet sur b d'un allongement de δ et d'un allongement de Δ, à TE égal.", "Try it with the sliders: compare the effect on b of lengthening δ and of lengthening Δ, at the same TE."),
+    onChoix: (v) => { P.choix = v; maj(); },
+  });
+
+  // ------------------------------------------------------------- contrôles
+  const sMach = UI.seg("#mach", { label: t("Machine", "Scanner"), options: [[40, t("gradients jusqu'à 40 mT/m", "gradients up to 40 mT/m")], [80, t("gradients jusqu'à 80 mT/m", "gradients up to 80 mT/m")]], value: 40,
+    onChange: (v) => { P.gmax = v; P.G = Math.min(P.G, v); refaitG(); maj(); } });
+  let sG = null;
+  function refaitG() {
+    UI.$("#ctl").innerHTML = "";
+    sG = UI.slider("#ctl", { label: t("Amplitude G", "Amplitude G"), min: 5, max: P.gmax, step: 1, value: P.G, unit: "mT/m", fmt: (v) => UI.fmt(v, 0), onInput: (v) => { P.G = v; maj(); } });
+    sd = UI.slider("#ctl", { label: t("Durée d'un lobe δ", "Lobe duration δ"), min: 1, max: 40, step: 0.1, value: P.d, unit: "ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.d = v; maj(); } });
+    sD = UI.slider("#ctl", { label: t("Écart entre les lobes Δ", "Lobe separation Δ"), min: 5, max: 80, step: 0.1, value: P.D, unit: "ms", fmt: (v) => UI.fmt(v, 1), onInput: (v) => { P.D = v; maj(); } });
+  }
+  let sd = null, sD = null;
+  refaitG();
+
+  // ------------------------------------------------------------------ tracé
+  const COUL = { rf: "--ink", grad: "--accent", rouge: "--c-rouge", lect: "--t-gr", echo: "--c-violet" };
+  const c = (k) => UI.css(COUL[k]);
+  const cs = UI.canvas("#ps", (ctx, w, h) => {
+    const T = te(P.d, P.D), xmax = Math.max(70, T + 12);
+    ps.x = { min: -3, max: xmax, label: t("temps (ms)", "time (ms)") };
+    ps.y = { min: -0.35, max: 2.5, ticks: [] };
+    ps.frame(ctx, w, h);
+    // rangées
+    UI.text(ctx, "RF", ps.X(-3) + 4, ps.Y(2.25), { size: 11.5, color: UI.css("--ink2"), weight: "600" });
+    UI.text(ctx, "G", ps.X(-3) + 4, ps.Y(1.05), { size: 11.5, color: UI.css("--ink2"), weight: "600" });
+    ps.hline(1.45, { color: UI.css("--axis"), width: 1 }); ps.hline(0.2, { color: UI.css("--axis"), width: 1 });
+    // impulsions
+    const imp = (t0, l, haut, nom, coul) => { ps.area([t0 - l / 2, t0 + l / 2], [1.45, 1.45], [1.45 + haut, 1.45 + haut], coul, 0.85); UI.text(ctx, nom, ps.X(t0), ps.Y(1.45 + haut) - 6, { align: "center", size: 11, color: coul }); };
+    imp(0, 2, 0.45, "90°", c("rf"));
+    imp(T / 2, T180, 0.75, "180°", possible() ? c("rf") : c("rouge"));
+    // lecture et écho
+    ps.area([T - 5, T + 5], [1.45, 1.45], [1.75, 1.75], c("lect"), 0.25);
+    const xs = [], ys = []; for (let k = -40; k <= 40; k++) { const u = k / 8; xs.push(T + u); ys.push(1.45 + 0.42 * Math.exp(-u * u / 3) * Math.cos(3 * u)); }
+    ps.line(xs, ys, { color: c("echo"), width: 1.6 });
+    UI.text(ctx, t("écho", "echo"), ps.X(T), ps.Y(1.95) - 4, { align: "center", size: 11, color: c("echo") });
+    // gradients
+    const hG = 0.85 * P.G / 80;
+    const lobe = (t0) => { ps.area([t0, t0 + P.d], [0.2, 0.2], [0.2 + hG, 0.2 + hG], c("grad"), 0.75); };
+    lobe(A0); lobe(A0 + P.D);
+    if (!possible()) ps.area([T / 2 - T180 / 2, T / 2 + T180 / 2], [0.2, 0.2], [1.2, 1.2], c("rouge"), 0.3);
+    // repères δ et Δ
+    const yb = 0.2 + hG + 0.12;
+    ps.line([A0, A0 + P.D], [yb, yb], { color: UI.css("--ink2"), width: 1, dash: [3, 3] });
+    UI.text(ctx, "Δ", ps.X(A0 + P.D / 2), ps.Y(yb) - 4, { align: "center", size: 11, color: UI.css("--ink2") });
+    UI.text(ctx, "δ", ps.X(A0 + P.d / 2), ps.Y(0.2 + hG / 2) + 4, { align: "center", size: 11, color: UI.css("--accent-ink") });
+    // TE
+    ps.line([0, T], [-0.15, -0.15], { color: UI.css("--ink2"), width: 1 });
+    ps.line([0, 0], [-0.25, -0.05], { color: UI.css("--ink2"), width: 1 }); ps.line([T, T], [-0.25, -0.05], { color: UI.css("--ink2"), width: 1 });
+    UI.text(ctx, `TE = ${UI.fmt(T, 1)} ms`, ps.X(T / 2), ps.Y(-0.15), { align: "center", size: 11, color: UI.css("--ink2"), box: true });
+  });
+  const ps = new UI.Plot(cs, { x: { min: -3, max: 70 }, y: { min: 0, max: 2.5 }, pad: { l: 30, r: 10, t: 8, b: 34 } });
+
+  // --------------------------------------------------------------- lecture
+  function maj() {
+    const b = bval(P.G, P.d, P.D), T = te(P.d, P.D), ok = possible();
+    const okB = ok && b >= CIBLE_B, okT = ok && T <= CIBLE_TE;
+    UI.$("#jauge").innerHTML =
+      `<span class="${okB ? "ok" : "ko"}">b = ${UI.fmt(b, 0)} s/mm² ${b >= CIBLE_B ? "≥" : "<"} 1000</span>` +
+      `<span class="${okT ? "ok" : "ko"}">TE = ${UI.fmt(T, 1)} ms ${T <= CIBLE_TE ? "≤" : ">"} 60</span>` +
+      (ok ? "" : `<span class="ko">${t("impossible : Δ doit valoir au moins δ + 5 ms", "impossible: Δ must be at least δ + 5 ms")}</span>`);
+    UI.$("#ro").innerHTML = t(`Signal restant à cause de T₂ dans la substance blanche (T₂ = ${T2SB} ms) : e<sup>−TE/T₂</sup> = <b>${UI.fmt(100 * Math.exp(-T / T2SB), 0)} %</b>.`,
+                              `Signal left because of T₂ in white matter (T₂ = ${T2SB} ms): e<sup>−TE/T₂</sup> = <b>${UI.fmt(100 * Math.exp(-T / T2SB), 0)}%</b>.`);
+    const fb = UI.$("#fb");
+    if (okB && okT && P.gmax === 40) {
+      P.reussi40 = true;
+      fb.className = "defi-fb ok";
+      fb.innerHTML = t(`✓ Réglage trouvé. Le plus court possible à 40 mT/m est d'environ ${UI.fmt(TEMIN[40], 0)} ms, avec Δ = δ + 5 ms et G au maximum. Passez maintenant la machine à 80 mT/m.`,
+                       `✓ Setting found. The shortest possible at 40 mT/m is about ${UI.fmt(TEMIN[40], 0)} ms, with Δ = δ + 5 ms and G at its maximum. Now switch the scanner to 80 mT/m.`);
+    } else if (P.gmax === 40) {
+      fb.className = "defi-fb";
+      fb.innerHTML = t("<b>② Trouvez un réglage</b> qui donne b ≥ 1000 s/mm² avec TE ≤ 60 ms, sur la machine à 40 mT/m.", "<b>② Find a setting</b> that gives b ≥ 1000 s/mm² with TE ≤ 60 ms, on the 40 mT/m scanner.");
+    } else {
+      fb.className = "defi-fb";
+      fb.innerHTML = t("Avec 80 mT/m, cherchez le TE le plus court qui garde b ≥ 1000 s/mm².", "With 80 mT/m, look for the shortest TE that keeps b ≥ 1000 s/mm².");
+    }
+    cs.redraw(); etapes();
+  }
+  function etapes() {
+    const e = [t("① Prédire", "① Predict"), t("② Régler à 40 mT/m", "② Set up at 40 mT/m"), t("③ Passer à 80 mT/m", "③ Switch to 80 mT/m")];
+    const cur = !P.choix ? 0 : P.gmax === 40 ? 1 : 2;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+
+  // ------------------------------------------------------------ question 3
+  DEFI.reponse("#q3", { label: t("<b>③ À 80 mT/m,</b> quel TE minimal atteignez-vous avec b ≥ 1000 s/mm² ?", "<b>③ At 80 mT/m,</b> what minimal TE do you reach with b ≥ 1000 s/mm²?"), unit: "ms",
+    verifier: (v) => {
+      const vrai = TEMIN[80];
+      return v >= vrai - 1 && v <= vrai + 2 ? { ok: true, msg: t(`Oui, environ ${UI.fmt(vrai, 0)} ms, contre ${UI.fmt(TEMIN[40], 0)} ms à 40 mT/m. Doubler G multiplie b par 4, donc les lobes peuvent être bien plus courts. Le signal restant par T₂ passe de ${UI.fmt(100 * Math.exp(-TEMIN[40] / T2SB), 0)} % à ${UI.fmt(100 * Math.exp(-vrai / T2SB), 0)} %.`, `Yes, about ${UI.fmt(vrai, 0)} ms, against ${UI.fmt(TEMIN[40], 0)} ms at 40 mT/m. Doubling G multiplies b by 4, so the lobes can be much shorter. The signal left by T₂ goes from ${UI.fmt(100 * Math.exp(-TEMIN[40] / T2SB), 0)}% to ${UI.fmt(100 * Math.exp(-vrai / T2SB), 0)}%.`) }
+                                              : v < vrai - 1 ? { ok: false, msg: t("C'est trop court : vérifiez que b reste au-dessus de 1000 et que le réglage est possible.", "That is too short: check that b stays above 1000 and that the setting is possible.") }
+                                                             : { ok: false, msg: t("On peut faire plus court. Mettez G au maximum et Δ = δ + 5 ms, puis réduisez δ tant que b reste au-dessus de 1000.", "You can go shorter. Set G to its maximum and Δ = δ + 5 ms, then reduce δ as long as b stays above 1000.") };
+    } });
+  DEFI.solution("#sol", t(`b vaut γ²G²δ²(Δ − δ/3). Il grandit comme le carré de δ, mais seulement en proportion de Δ, alors que le temps d'écho, TE = Δ + δ + 10 ms, grandit autant avec les deux. Pour un TE minimal, il faut donc G au maximum, Δ aussi court que possible (δ + 5 ms), et allonger δ juste assez pour atteindre b = 1000 s/mm². À 40 mT/m, cela donne δ ≈ 21 ms et TE ≈ ${UI.fmt(TEMIN[40], 0)} ms. À 80 mT/m, δ ≈ 13 ms et TE ≈ ${UI.fmt(TEMIN[80], 0)} ms. Des gradients plus forts raccourcissent le TE, ce qui garde du signal.`,
+    `b equals γ²G²δ²(Δ − δ/3). It grows as the square of δ, but only in proportion to Δ, whereas the echo time, TE = Δ + δ + 10 ms, grows as much with both. For a minimal TE, G must therefore be at its maximum, Δ as short as possible (δ + 5 ms), and δ lengthened just enough to reach b = 1000 s/mm². At 40 mT/m, this gives δ ≈ 21 ms and TE ≈ ${UI.fmt(TEMIN[40], 0)} ms. At 80 mT/m, δ ≈ 13 ms and TE ≈ ${UI.fmt(TEMIN[80], 0)} ms. Stronger gradients shorten TE, which keeps signal.`));
+
+  maj();
+  window.__etat = (o) => {
+    if (o.gmax) { P.gmax = o.gmax; sMach.set(o.gmax, true); }
+    if (o.G) P.G = o.G; if (o.d) P.d = o.d; if (o.D) P.D = o.D;
+    refaitG();
+    if (o.choix) q1.choisir(o.choix);
+    maj();
+  };
+})();
+</script>
+</body>
+</html>

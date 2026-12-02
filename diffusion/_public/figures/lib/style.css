@@ -106,6 +106,8 @@ body { padding: 10px 12px 12px; overflow-x: hidden; }
 /* ---------- Contrôles ---------- */
 .controls { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: flex-end; margin-bottom: 8px; }
 .ctl { display: flex; flex-direction: column; gap: 2px; min-width: 165px; flex: 1 1 165px; }
+/* Sur un téléphone, un groupe de boutons trop large passe à la ligne au lieu de déborder. */
+.controls > .ctl, .seg { max-width: 100%; }
 .ctl label, .ctl .lab { font-size: 12px; color: var(--ink2); display: flex; justify-content: space-between; gap: 8px; }
 .ctl .val { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
 input[type=range] { width: 100%; accent-color: var(--accent); margin: 2px 0; }

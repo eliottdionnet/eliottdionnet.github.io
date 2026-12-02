@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Runners on a track">Des coureurs sur une piste</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  :root { --piste: rgba(205, 104, 76, 0.26); --gazon: rgba(27, 175, 122, 0.13); --ligne: rgba(255, 255, 255, 0.95); }
+  html.dark { --piste: rgba(205, 104, 76, 0.24); --gazon: rgba(25, 158, 112, 0.12); --ligne: rgba(255, 255, 255, 0.28); }
+  #pp { height: 310px; } #pt { height: 170px; } #pb { height: 170px; }
+  @media (max-width: 500px) { #pp { height: 270px; } }
+  .defi-etapes span { cursor: pointer; }
+  .legend { margin-top: 4px; }
+  .legend i { display: inline-block; flex: none; font-style: normal; }
+  .lg-coul { width: 26px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
+  .lg-fant { width: 11px; height: 11px; border-radius: 50%; border: 1.5px dashed var(--ink2); }
+  .lg-fl { color: var(--m-sum); font-weight: 700; }
+  .lg-voit { width: 16px; height: 8px; border-radius: 3px; background: var(--ink2); }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="defi-etapes" id="etapes"></div>
+<div class="card">
+  <h4 data-en="The track seen from above. A runner's place on the track is a spin's phase, their lane is its position.">La piste vue de dessus. La place d'un coureur sur la piste est la phase d'un spin, son couloir est sa position.</h4>
+  <div class="plot" id="pp"></div>
+  <div class="legend" id="leg"></div>
+</div>
+<div class="grid2" style="margin-top:10px">
+  <div class="card">
+    <h4 data-en="The pack over time (the signal)">Le peloton au cours du temps (le signal)</h4>
+    <div class="plot" id="pt"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="At the finish, for each kind of race">À l'arrivée, selon la course</h4>
+    <div class="plot" id="pb"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // ------------------------------------------------------------------ modèle
+  // L'analogie des coureurs du chapitre 1. Chaque coureur est un spin : sa place sur la piste (un
+  // angle) est la phase du spin, et son couloir est sa position x. On filme depuis une voiture-caméra
+  // qui roule à la vitesse commune, c'est le référentiel tournant. Chronologie identique à
+  // sept-spins.html (ms) : sifflets (lobes de gradient) [5, 20[ et [40, 55[, impulsion de 180° à 30,
+  // photo (écho) à 60, où la course s'arrête. Pendant un sifflet, le coureur du couloir u (u = 0 pour
+  // le couloir du coureur 4) court KAP·u rad/ms plus vite que la voiture : un couloir d'écart donne
+  // 1 rad (57°) par sifflet, c'est le q de la course. Les « chaussures » (défauts de B0) donnent à
+  // chacun une petite vitesse propre et constante. L'option « sans 180° » remplace le retournement
+  // par un second sifflet de règle inversée, c'est l'écho de gradient.
+  const DT = 0.1, TMAX = 60, NS = Math.round(TMAX / DT);
+  const K1 = 50, K2 = 200, K3 = 400, K4 = 550, K180 = 300, KTE = 600, T180 = 30, TE = 60;
+  const N = 7, U0 = [-3, -2, -1, 0, 1, 2, 3];
+  const UMIN = -3.5, UMAX = 4.5, NL = 8;                 // 8 couloirs, le dernier libre à l'extérieur
+  const KAP = 1 / 15, DCOUL = 0.028, OMEGA = 2 * Math.PI / 16;
+  const CHAUSS = [2.4, -1.3, 3.1, -2.5, 0.7, -3.4, 1.5].map((p) => p / 60);   // rad/ms
+  const DEP = { aucun: [0, 0, 0, 0, 0, 0, 0], deux: [0, 2, 0, 0, 0, -1, 0], ensemble: [1, 1, 1, 1, 1, 1, 1] };
+  const MODES = ["aucun", "deux", "ensemble", "hasard"];
+  const P = { mode: "deux", echo: "spin", ch: false, trib: false, graine: 32 };
+  let tt = 0, SIMS = null;
+  const lisse = (s) => (s <= 0 ? 0 : s >= 1 ? 1 : s * s * (3 - 2 * s));
+  const autre = () => (P.echo === "spin" ? "grad" : "spin");
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    const r = () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let x = Math.imul(a ^ (a >>> 15), 1 | a);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+    r.gauss = () => { let u = 0; while (u === 0) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); };
+    return r;
+  }
+
+  function simuler(mode, echo, chauss, graine) {
+    const rnd = rng(977 * graine + 13);
+    const U = [], PH = [], GH = [];
+    for (let i = 0; i < N; i++) {
+      const uu = new Float32Array(NS + 1), ph = new Float32Array(NS + 1), gh = new Float32Array(NS + 1);
+      const w = chauss ? CHAUSS[i] : 0;
+      let x = U0[i], p = 0, g = 0;                        // g : phase du fantôme, resté dans son couloir
+      for (let k = 0; k <= NS; k++) {
+        if (mode === "hasard") {
+          if (k) {
+            x += Math.sqrt(2 * DCOUL * DT) * rnd.gauss();
+            if (x > UMAX) x = 2 * UMAX - x;
+            if (x < UMIN) x = 2 * UMIN - x;
+          }
+        } else x = U0[i] + DEP[mode][i] * lisse((k * DT - 22) / 16);   // changement pendant la pause
+        uu[k] = x; ph[k] = p; gh[k] = g;
+        const s = k >= K1 && k < K2 ? 1 : k >= K3 && k < K4 ? (echo === "spin" ? 1 : -1) : 0;
+        p += (s * KAP * x + w) * DT;
+        g += (s * KAP * U0[i] + w) * DT;
+        if (echo === "spin" && k + 1 === K180) { p = -p; g = -g; }   // on retourne la piste
+      }
+      U.push(uu); PH.push(ph); GH.push(gh);
+    }
+    const SIG = new Float32Array(NS + 1), ARG = new Float32Array(NS + 1);
+    for (let k = 0; k <= NS; k++) {
+      let c = 0, s = 0;
+      for (let i = 0; i < N; i++) { c += Math.cos(PH[i][k]); s += Math.sin(PH[i][k]); }
+      SIG[k] = Math.hypot(c, s) / N; ARG[k] = Math.atan2(s, c);
+    }
+    return { U, PH, GH, SIG, ARG };
+  }
+  function calculer() {
+    SIMS = {};
+    for (const m of MODES) SIMS[m] = { spin: simuler(m, "spin", P.ch, P.graine), grad: simuler(m, "grad", P.ch, P.graine) };
+  }
+  const sim = () => SIMS[P.mode][P.echo];
+  const idx = () => Math.min(NS, Math.max(0, Math.round(tt / DT)));
+
+  // ------------------------------------------------------------- contrôles
+  const anim = new UI.Anim((dt) => {
+    tt = Math.min(TMAX, tt + dt * TMAX / 15);   // toute la course en 15 s
+    sT.set(tt, true); redraw();
+    if (tt >= TMAX) return false;
+    return true;
+  });
+  const jouer = anim.play.bind(anim);   // relancer la lecture à l'arrivée repart du départ
+  anim.play = () => { if (tt >= TMAX) { tt = 0; sT.set(0, true); redraw(); } jouer(); };
+  const bx = UI.el("div", { class: "row", style: "gap:6px;align-items:flex-end;flex:0 0 auto" });
+  UI.$("#ctl").appendChild(bx);
+  UI.playButton(bx, anim);
+  UI.button(bx, "↺", () => { anim.pause(); tt = 0; sT.set(0, true); redraw(); }, "btn");
+  const sT = UI.slider("#ctl", { label: t("Temps", "Time"), min: 0, max: TMAX, step: DT, value: 0, unit: "ms", fmt: (v) => UI.fmt(v, 1),
+    onInput: (v) => { anim.pause(); tt = v; redraw(); } });
+  const sM = UI.seg("#ctl", { label: t("Les coureurs", "The runners"), value: P.mode,
+    options: [["aucun", t("Chacun dans son couloir", "Each in their lane")], ["deux", t("Deux changent de couloir", "Two change lanes")],
+      ["ensemble", t("Tous d'un même pas", "All by the same step")], ["hasard", t("Au hasard (diffusion)", "At random (diffusion)")]],
+    onChange: (v) => { P.mode = v; redraw(); } });
+  const sE = UI.seg("#ctl", { label: t("Au milieu de la course", "Halfway through the race"), value: P.echo,
+    options: [["spin", t("Retourner la piste (180°)", "Flip the track (180°)")], ["grad", t("Inverser la règle (sans 180°)", "Reverse the rule (no 180°)")]],
+    onChange: (v) => { P.echo = v; redraw(); } });
+  const cC = UI.check("#ctl", { label: t("Chaussures inégales (défauts de B₀)", "Unequal shoes (B₀ imperfections)"), value: P.ch,
+    onChange: (v) => { P.ch = v; calculer(); redraw(); } });
+  const cV = UI.check("#ctl", { label: t("Filmer depuis les tribunes", "Film from the stands"), value: P.trib,
+    onChange: (v) => { P.trib = v; redraw(); } });
+  const bN = UI.button("#ctl", t("Nouvelle course", "New race"), () => { P.graine++; calculer(); redraw(); }, "btn");
+
+  // étapes : [début (ms), étiquette courte de la rangée, titre du récit]
+  function etapes(echo) {
+    const sp = echo === "spin";
+    return [
+      [0, t("① Départ", "① Start"), t("① Départ", "① Start")],
+      [5, t("② 1er sifflet", "② 1st whistle"), t("② Premier sifflet", "② First whistle")],
+      [20, t("③ Pause", "③ Break"), t("③ Pause", "③ Break")],
+      [28, sp ? t("④ Retournement", "④ Flip") : t("④ Pas de 180°", "④ No 180°"), sp ? t("④ On retourne la piste", "④ Flipping the track") : t("④ Pas de retournement", "④ No flip")],
+      [40, sp ? t("⑤ 2e sifflet", "⑤ 2nd whistle") : t("⑤ Sifflet inversé", "⑤ Reversed whistle"), sp ? t("⑤ Second sifflet", "⑤ Second whistle") : t("⑤ Second sifflet inversé", "⑤ Reversed second whistle")],
+      [55, t("⑥ Arrivée", "⑥ Finish"), t("⑥ Arrivée", "⑥ Finish")],
+    ];
+  }
+  const etape = () => { let e = 0; etapes(P.echo).forEach(([d], i) => { if (idx() * DT >= d - 1e-9) e = i; }); return e; };
+  UI.$("#etapes").addEventListener("click", (ev) => {
+    const s = ev.target.closest("span[data-t]"); if (!s) return;
+    anim.pause(); tt = +s.dataset.t; sT.set(tt, true); redraw();
+  });
+  UI.$("#leg").innerHTML = [
+    `<span><i class="lg-coul"></i>${t("couloir de départ", "starting lane")}</span>`,
+    `<span><i class="lg-fant"></i>${t("fantôme, s'il était resté dans son couloir", "ghost, had they stayed in their lane")}</span>`,
+    `<span><i class="lg-fl">➜</i>${t("flèche du peloton, le signal", "arrow of the pack, the signal")}</span>`,
+    `<span><i class="lg-voit"></i>${t("voiture-caméra, le référentiel tournant", "camera car, the rotating frame")}</span>`,
+  ].join("");
+
+  // ------------------------------------------------------------------ couleurs
+  const hex = (c) => { c = c.replace("#", ""); return [0, 2, 4].map((k) => parseInt(c.slice(k, k + 2), 16)); };
+  function couleur(u) {
+    const a = hex(UI.css(u < 0 ? "--neg" : "--pos")), m = hex(UI.css("--mid")), f = Math.min(1, Math.abs(u));
+    return [0, 1, 2].map((k) => Math.round(m[k] + (a[k] - m[k]) * f));
+  }
+  const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  const clair = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 165;
+  const colEcho = (e) => UI.css(e === "spin" ? "--c-violet" : "--t-gr");
+
+  // ------------------------------------------------------------------ la piste
+  // Pendant le retournement (28 à 32 ms), la piste tourne comme une crêpe autour de l'axe qui passe
+  // par la voiture : vue de dessus, tout ce qui est perpendiculaire à cet axe est écrasé d'un facteur
+  // |cos|. La phase change de signe à 30 ms, quand la piste est vue par la tranche.
+  const ecrase = (x) => (P.echo === "spin" && x > 28 && x < 32 ? Math.abs(Math.cos(Math.PI * (x - 28) / 4)) : 1);
+  const vue = (x) => (P.trib ? OMEGA * x : 0);
+  function voiture(ctx, x, y, ang) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.fillStyle = UI.css("--ink2"); ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(-11, -5.5, 22, 11, 3); else ctx.rect(-11, -5.5, 22, 11);
+    ctx.fill();
+    ctx.fillStyle = UI.css("--panel"); ctx.fillRect(3, -3.5, 4, 7);
+    ctx.fillStyle = UI.css("--ink"); [[-8, -7.5], [4, -7.5], [-8, 5.5], [4, 5.5]].forEach(([a, b]) => ctx.fillRect(a, b, 5, 2));
+    ctx.restore();
+  }
+  const cp = UI.canvas("#pp", (ctx, w, h) => {
+    const S = sim(), k = idx(), tk = k * DT, c = ecrase(tk), al = vue(tk), etroit = w < 420;
+    const marge = 24, Rout = Math.max(50, Math.min(w / 2 - marge, h / 2 - marge)), Rin = Rout * 0.36;
+    const lw = (Rout - Rin) / NL, cx = w / 2, cy = h / 2, rr = Math.min(7, lw * 0.56);
+    const ray = (u) => Rin + (u - UMIN) * lw;
+    const pos = (ph, u, cc, a) => {
+      const r = ray(u), px = r * Math.sin(ph) * cc, py = -r * Math.cos(ph), ca = Math.cos(a), sa = Math.sin(a);
+      return [cx + px * ca - py * sa, cy + px * sa + py * ca];
+    };
+    const ellipse = (r, sens) => ctx.ellipse(cx, cy, Math.max(0.3, r * c), r, al, 0, 2 * Math.PI, !!sens);
+    const anneau = (r1, r2) => {
+      ctx.beginPath(); ellipse(r2);
+      ctx.moveTo(cx + r1 * c * Math.cos(al), cy + r1 * c * Math.sin(al)); ellipse(r1, true);
+    };
+    // gazon, piste, couloirs teintés pendant un sifflet
+    ctx.beginPath(); ellipse(Rin); ctx.fillStyle = UI.css("--gazon"); ctx.fill();
+    anneau(Rin, Rout); ctx.fillStyle = UI.css("--piste"); ctx.fill();
+    const s = k >= K1 && k < K2 ? 1 : k >= K3 && k < K4 ? (P.echo === "spin" ? 1 : -1) : 0;
+    if (s) for (let j = 0; j < NL; j++) {
+      const v = s * (UMIN + j + 0.5);
+      if (Math.abs(v) < 0.01) continue;
+      anneau(ray(UMIN + j), ray(UMIN + j + 1));
+      ctx.fillStyle = UI.css(v > 0 ? "--pos" : "--neg"); ctx.globalAlpha = 0.07 + 0.3 * Math.min(1, Math.abs(v) / 4); ctx.fill(); ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = UI.css("--ligne");
+    for (let j = 0; j <= NL; j++) { ctx.beginPath(); ellipse(ray(UMIN + j)); ctx.lineWidth = j === 0 || j === NL ? 2 : 1; ctx.stroke(); }
+    // la flèche du peloton : moyenne des directions des coureurs (projetée pendant le retournement)
+    const Rs = Rin - 8;
+    ctx.strokeStyle = UI.css("--axis"); ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.beginPath(); ellipse(Rs); ctx.stroke(); ctx.setLineDash([]);
+    let sx = 0, sy = 0;
+    for (let i = 0; i < N; i++) { sx += Math.sin(S.PH[i][k]) * c / N; sy -= Math.cos(S.PH[i][k]) / N; }
+    const ca = Math.cos(al), sa = Math.sin(al);
+    UI.arrow(ctx, cx, cy, cx + Rs * (sx * ca - sy * sa), cy + Rs * (sx * sa + sy * ca), UI.css("--m-sum"), 3, 10);
+    UI.text(ctx, UI.fmt(S.SIG[k], 2), cx, cy + Rs * 0.5, { align: "center", size: 11.5, weight: "600", color: UI.css("--ink"), halo: true });
+    // traînées (les 2 dernières ms), fantômes, coureurs
+    const NT = 20;
+    for (let i = 0; i < N; i++) {
+      const col = couleur(U0[i] / 3);
+      for (let j = NT; j >= 1; j--) {
+        const k0 = k - j, k1 = k - j + 1;
+        if (k0 < 0) continue;
+        const p0 = pos(S.PH[i][k0], S.U[i][k0], ecrase(k0 * DT), vue(k0 * DT)), p1 = pos(S.PH[i][k1], S.U[i][k1], ecrase(k1 * DT), vue(k1 * DT));
+        ctx.strokeStyle = rgb(col, 0.55 * (1 - j / NT)); ctx.lineWidth = 2.6; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      if (Math.abs(S.U[i][k] - U0[i]) < 0.15) continue;
+      const g = pos(S.GH[i][k], U0[i], c, al);
+      ctx.setLineDash([2.5, 2.5]); ctx.strokeStyle = rgb(couleur(U0[i] / 3), 0.95); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(g[0], g[1], rr, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+    }
+    for (let i = 0; i < N; i++) {
+      const p = pos(S.PH[i][k], S.U[i][k], c, al), col = couleur(U0[i] / 3);
+      ctx.fillStyle = rgb(col); ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(p[0], p[1], rr, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      if (rr >= 5) UI.text(ctx, String(i + 1), p[0], p[1] + 0.5, { align: "center", size: Math.round(rr * 1.5), weight: "700", color: clair(col) ? "#0b0b0b" : "#ffffff" });
+    }
+    // la voiture-caméra, et le flash de la photo à l'écho
+    const rc = Rout + 13, xc = cx + rc * Math.sin(al), yc = cy - rc * Math.cos(al);
+    if (tk > TE - 0.8) {
+      const a = Math.min(1, (tk - TE + 0.8) / 0.8), gr = ctx.createRadialGradient(xc, yc, 0, xc, yc, 40);
+      gr.addColorStop(0, `rgba(255, 214, 80, ${0.6 * a})`); gr.addColorStop(1, "rgba(255, 214, 80, 0)");
+      ctx.fillStyle = gr; ctx.fillRect(xc - 40, yc - 40, 80, 80);
+    }
+    voiture(ctx, xc, yc, al);
+    if (!P.trib) UI.text(ctx, k >= KTE ? t("photo !", "photo!") : t("voiture-caméra", "camera car"), xc + 16, yc, { size: 11, color: UI.css("--ink2") });
+    // textes des coins
+    UI.text(ctx, "t = " + UI.fmt(tk, 1) + " ms", etroit ? 4 : w - 6, 12, { align: etroit ? "left" : "right", size: 12, weight: "600", color: UI.css("--ink") });
+    if (!etroit) {
+      UI.text(ctx, P.trib ? t("vu des tribunes", "seen from the stands") : t("vu de la voiture", "seen from the car"), w - 6, h - 10, { align: "right", size: 11, color: UI.css("--muted") });
+      if (s) {
+        UI.text(ctx, s > 0 ? t("sifflet", "whistle") : t("sifflet, règle inversée", "whistle, rule reversed"), 8, 12, { size: 12, weight: "600", color: UI.css("--ink") });
+        UI.text(ctx, s > 0 ? t("plus vite à l'extérieur", "faster on the outside") : t("moins vite à l'extérieur", "slower on the outside"), 8, 29, { size: 11.5, color: UI.css(s > 0 ? "--pos" : "--neg") });
+        UI.text(ctx, s > 0 ? t("moins vite à l'intérieur", "slower on the inside") : t("plus vite à l'intérieur", "faster on the inside"), 8, 45, { size: 11.5, color: UI.css(s > 0 ? "--neg" : "--pos") });
+      } else if (P.echo === "spin" && tk > 27 && tk < 33) {
+        UI.text(ctx, t("180° : on retourne la piste", "180°: flipping the track"), 8, 12, { size: 12, weight: "600", color: UI.css("--c-violet") });
+      }
+    }
+  });
+
+  // ------------------------------------------------------- le signal dans le temps
+  const ct = UI.canvas("#pt", (ctx, w, h) => {
+    pt.frame(ctx, w, h);
+    const k = idx(), A = SIMS[P.mode][P.echo], B = SIMS[P.mode][autre()];
+    [[5, 20], [40, 55]].forEach(([a, b]) => {
+      pt.area([a, b], [0, 0], [1.08, 1.08], UI.css("--accent"), 0.1);
+      pt.label((a + b) / 2, 1.08, t("sifflet", "whistle"), { align: "center", dy: 7, size: 10, color: UI.css("--muted") });
+    });
+    pt.vline(T180, { color: UI.css("--c-violet"), width: 1, dash: [3, 3], label: "180°", labelDy: 12 });
+    pt.vline(TE, { color: UI.css("--c-rouge"), width: 1, dash: [4, 3], label: t("photo", "photo"), labelLeft: true, labelDy: 12 });
+    const xs = [], ya = [], yb = [];
+    for (let j = 0; j <= k; j++) { xs.push(j * DT); ya.push(A.SIG[j]); yb.push(B.SIG[j]); }
+    pt.line(xs, yb, { color: colEcho(autre()), width: 1.5, dash: [5, 4], alpha: 0.85 });
+    pt.line(xs, ya, { color: colEcho(P.echo), width: 2.6 });
+    pt.dot(k * DT, A.SIG[k], { color: colEcho(P.echo) });
+  });
+  const pt = new UI.Plot(ct, { x: { min: 0, max: 61, ticks: [0, 10, 20, 30, 40, 50, 60], label: t("temps (ms)", "time (ms)") },
+    y: { min: 0, max: 1.08, ticks: [0, 0.5, 1], label: t("signal", "signal") }, pad: { l: 40, r: 10, t: 8, b: 34 } });
+
+  // ------------------------------------------------------- comparaison à l'arrivée
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const noms = { aucun: t("chacun son couloir", "each in own lane"), deux: t("deux changent", "two change"),
+      ensemble: t("tous d'un même pas", "all by the same step"), hasard: t("au hasard", "at random") };
+    ctx.font = "600 11.5px system-ui, -apple-system, 'Segoe UI', sans-serif";
+    const lmax = Math.max(...MODES.map((m) => ctx.measureText(noms[m]).width));
+    const L = Math.min(w * 0.5, lmax + 14), R = w - 38, top = 26, rowH = (h - top - 2) / 4, bh = Math.min(11, (rowH - 6) / 2);
+    let x = 4;
+    [["spin", t("avec 180°", "with 180°")], ["grad", t("sans 180°", "without 180°")]].forEach(([e, lab]) => {
+      ctx.fillStyle = colEcho(e); ctx.fillRect(x, 7, 10, 10);
+      UI.text(ctx, lab, x + 14, 12, { size: 11, color: UI.css("--ink2") });
+      x += 14 + ctx.measureText(lab).width + 14;
+    });
+    UI.text(ctx, t("photo à 60 ms", "photo at 60 ms"), w - 4, 12, { align: "right", size: 10.5, color: UI.css("--muted") });
+    MODES.forEach((m, i) => {
+      const y = top + i * rowH, on = m === P.mode;
+      UI.text(ctx, noms[m], L - 8, y + rowH / 2, { align: "right", size: 11.5, color: on ? UI.css("--ink") : UI.css("--ink2"), weight: on ? "600" : "" });
+      ["spin", "grad"].forEach((e, j) => {
+        const v = SIMS[m][e].SIG[KTE], yb = y + rowH / 2 - bh - 1 + j * (bh + 2), act = on && e === P.echo, lg = Math.max(1, (R - L) * v);
+        ctx.fillStyle = colEcho(e); ctx.globalAlpha = on ? 1 : 0.4; ctx.fillRect(L, yb, lg, bh); ctx.globalAlpha = 1;
+        if (act) { ctx.strokeStyle = UI.css("--ink"); ctx.lineWidth = 1.2; ctx.strokeRect(L - 0.5, yb - 0.5, lg + 1, bh + 1); }
+        UI.text(ctx, UI.fmt(v, 2), L + lg + 4, yb + bh / 2, { size: 10.5, color: on ? UI.css("--ink") : UI.css("--ink2"), weight: act ? "600" : "" });
+      });
+    });
+  });
+
+  // ------------------------------------------------------------------- récit
+  function ecart(r) {
+    let d = (r * 180) / Math.PI;
+    d = (((d + 180) % 360) + 360) % 360 - 180;
+    return Math.round(Math.abs(d)) + "° " + (d >= 0 ? t("d'avance", "ahead") : t("de retard", "behind"));
+  }
+  function histoire(e, o) {   // o : {mode, echo, ch, trib, apres}, apres : la photo est prise
+    const S = SIMS[o.mode][o.echo], sp = o.echo === "spin", m = o.mode, F = UI.fmt(S.SIG[KTE], 2);
+    let txt;
+    if (e === 0) {
+      txt = t("Juste après l'impulsion de 90°, les sept coureurs sont groupés devant la voiture-caméra, qui roule exactement à leur vitesse. Vus de la voiture, ils paraissent immobiles. La flèche au centre pointe vers le peloton, et sa longueur dit à quel point il est groupé. C'est le signal, et il vaut 1.",
+        "Just after the 90° pulse, the seven runners are bunched in front of the camera car, which drives exactly at their speed. Seen from the car, they look still. The arrow in the middle points to the pack, and its length says how tightly bunched it is. This is the signal, and it equals 1.");
+      if (o.trib) txt += " " + t("Vus des tribunes, coureurs et voiture tournent ensemble. En vrai, à 3 T, les spins font 128 millions de tours par seconde, et l'IRM regarde depuis la voiture.",
+        "Seen from the stands, runners and car go round together. In reality, at 3 T, the spins make 128 million turns per second, and MRI watches from the car.");
+    } else if (e === 1) {
+      txt = t("Coup de sifflet. Pendant 15 ms, chacun court à la vitesse de son couloir, plus vite à l'extérieur, moins vite à l'intérieur, et le coureur 4 reste à la hauteur de la voiture. Le peloton s'étire en éventail et la flèche raccourcit. Chaque couloir vers l'extérieur donne 57° d'avance de plus, donc la place de chacun dit dans quel couloir il court. C'est l'étiquette.",
+        "Whistle. For 15 ms, each runner goes at the speed of their lane, faster on the outside, slower on the inside, and runner 4 stays level with the car. The pack fans out and the arrow shrinks. Each lane further out gives 57° more lead, so each runner's place tells which lane they are in. This is the label.");
+    } else if (e === 2) {
+      txt = t("Le sifflet s'arrête, et tout le monde court de nouveau à la vitesse de la voiture.", "The whistle stops, and everyone runs at the speed of the car again.") + " " +
+        (o.ch ? t("Seules les chaussures font encore bouger les places. Ceux qui ont de meilleures chaussures vont toujours un peu plus vite que la voiture, les autres un peu moins vite.",
+          "Only the shoes still shift the places. Those with better shoes always go a little faster than the car, the others a little slower.")
+          : t("Les places ne changent plus.", "The places no longer change.")) + " " +
+        { aucun: t("Chacun reste dans son couloir.", "Everyone stays in their lane."),
+          deux: t("Le coureur 2 passe deux couloirs vers l'extérieur, et le 6 un couloir vers l'intérieur, sans changer de place sur la piste. Leur fantôme, en pointillé, reste dans le couloir de départ.",
+            "Runner 2 moves two lanes outwards and runner 6 one lane inwards, without changing place on the track. Their ghost, dashed, stays in the starting lane."),
+          ensemble: t("Tout le monde se décale d'un couloir vers l'extérieur, sans changer de place sur la piste.", "Everyone shifts one lane outwards, without changing place on the track."),
+          hasard: t("Chacun dérive au hasard d'un couloir à l'autre, sans changer de place sur la piste. Les fantômes, en pointillé, restent dans les couloirs de départ.",
+            "Each runner drifts at random from lane to lane, without changing place on the track. The ghosts, dashed, stay in the starting lanes.") }[m];
+    } else if (e === 3) {
+      txt = sp ? t("Impulsion de 180°. On retourne la piste comme une crêpe, autour de l'axe qui passe par la voiture. Chacun se retrouve à la place symétrique. Celui qui avait 100° d'avance a maintenant 100° de retard, et inversement. Puis tout le monde repart dans le même sens qu'avant.",
+        "180° pulse. The track is flipped like a pancake, around the axis through the car. Everyone lands in the mirror place. A runner who was 100° ahead is now 100° behind, and vice versa. Then everyone sets off again in the same direction as before.")
+        : t("Pas d'impulsion de 180°. Les places restent ce qu'elles sont, et c'est le second sifflet qui devra défaire l'éventail.",
+          "No 180° pulse. The places stay as they are, and the second whistle will have to undo the fan.");
+    } else if (e === 4) {
+      txt = sp ? t("Second coup de sifflet, avec la même règle. Celui qui est resté dans son couloir court exactement à la même vitesse qu'au premier sifflet, et rattrape exactement son retard.",
+        "Second whistle, with the same rule. A runner who stayed in their lane runs exactly as fast as during the first whistle, and makes up exactly the lost ground.")
+        : t("Second coup de sifflet, avec la règle inversée. On va maintenant moins vite à l'extérieur et plus vite à l'intérieur. Celui qui est resté dans son couloir reperd exactement l'avance qu'il avait prise, ou rattrape son retard.",
+          "Second whistle, with the rule reversed. Outer lanes are now slower and inner lanes faster. A runner who stayed in their lane loses exactly the lead they had gained, or makes up their delay.");
+      if (m !== "aucun") txt += " " + t("Celui qui a changé de couloir court à la vitesse de son nouveau couloir, et ne tombe plus juste.", "A runner who changed lanes runs at the speed of the new lane, and no longer lands right.");
+    } else if (!o.apres) {
+      txt = t("La voiture-caméra prend la photo à 60 ms, au moment de l'écho.", "The camera car takes the photo at 60 ms, at the echo.");
+      if (o.ch && sp) txt += " " + t("D'ici là, les chaussures finissent de rattraper leur écart.", "Until then, the shoes finish making up their gap.");
+    } else if (o.ch && !sp) {
+      txt = t(`Sans retournement, l'avance donnée par les chaussures n'est jamais rattrapée, elle grandit pendant toute la course. Le peloton reste éparpillé ${m === "aucun" ? "alors que personne n'a changé de couloir" : "par les chaussures, en plus des changements de couloir"}, et la flèche ne vaut que ${F}. C'est pour cela que la séquence de diffusion utilise un écho de spin.`,
+        `Without the flip, the lead given by the shoes is never made up, it grows during the whole race. The pack stays scattered ${m === "aucun" ? "although nobody changed lanes" : "by the shoes, on top of the lane changes"}, and the arrow is only ${F}. This is why the diffusion sequence uses a spin echo.`);
+    } else {
+      txt = {
+        aucun: t(`Les sept coureurs repassent ensemble devant la voiture, et la flèche retrouve sa longueur, ${F}.`, `The seven runners pass the car together again, and the arrow is back to its full length, ${F}.`),
+        deux: t(`Les cinq coureurs restés dans leur couloir arrivent ensemble. Le coureur 2, passé deux couloirs vers l'extérieur, arrive avec ${ecart(S.PH[1][KTE])}. Le 6, passé un couloir vers l'intérieur, arrive avec ${ecart(S.PH[5][KTE])}. Deux couloirs donnent deux fois plus d'écart. La flèche ne vaut plus que ${F}.`,
+          `The five runners who stayed in their lane arrive together. Runner 2, two lanes further out, arrives ${ecart(S.PH[1][KTE])}. Runner 6, one lane further in, arrives ${ecart(S.PH[5][KTE])}. Two lanes give twice the gap. The arrow is down to ${F}.`),
+        ensemble: t(`Tout le monde a changé du même nombre de couloirs, donc tout le monde arrive avec le même écart, ${ecart(S.ARG[KTE])}. Le peloton reste groupé. La flèche garde sa longueur, ${F}, et tourne seulement.`,
+          `Everyone changed by the same number of lanes, so everyone arrives with the same gap, ${ecart(S.ARG[KTE])}. The pack stays together. The arrow keeps its length, ${F}, and only turns.`),
+        hasard: t(`Chacun a changé de couloir à sa façon, et chacun arrive avec un écart différent. Les fantômes arrivent ensemble, pas les coureurs. La flèche ne vaut plus que ${F}. C'est la perte de signal de l'image de diffusion.`,
+          `Each runner changed lanes in their own way, and each arrives with a different gap. The ghosts arrive together, the runners do not. The arrow is down to ${F}. This is the signal loss of the diffusion image.`),
+      }[m];
+      if (o.ch) txt += " " + t("Les chaussures n'y changent rien. L'avance qu'elles donnent avant le retournement devient un retard, que les mêmes chaussures rattrapent.",
+        "The shoes make no difference. The lead they give before the flip becomes a delay, which the same shoes make up.");
+      else if (!sp) txt += " " + t("Sans chaussures, inverser la règle marche aussi bien que retourner la piste.", "Without shoes, reversing the rule works as well as flipping the track.");
+    }
+    return `<span class="step">${etapes(o.echo)[e][2]}</span>${txt}`;
+  }
+  function recit() {
+    const e = etape();
+    UI.$("#story").innerHTML = histoire(e, { mode: P.mode, echo: P.echo, ch: P.ch, trib: P.trib, apres: idx() >= KTE });
+    UI.$("#etapes").innerHTML = etapes(P.echo).map(([d, l], i) => `<span data-t="${d}" class="${i === e ? "on" : ""}">${l}</span>`).join("");
+  }
+  // Hauteur stable : le récit et la rangée des étapes gardent la hauteur de leur version la plus
+  // longue, pour que la figure ne saute pas et que l'iframe du livre ne coupe jamais le texte.
+  function stabiliser() {
+    const st = UI.$("#story"), et = UI.$("#etapes"), w = st.getBoundingClientRect().width;
+    if (!w) return;
+    const essai = UI.el("div", { class: "story", style: `position:absolute;visibility:hidden;left:0;top:0;width:${w}px;min-height:0` });
+    document.body.appendChild(essai);
+    let hs = 0;
+    for (const mode of MODES) for (const echo of ["spin", "grad"]) for (const ch of [false, true]) for (const trib of [false, true])
+      for (let e = 0; e < 6; e++) for (const apres of e === 5 ? [false, true] : [false]) {
+        essai.innerHTML = histoire(e, { mode, echo, ch, trib, apres }); hs = Math.max(hs, essai.offsetHeight);
+      }
+    essai.className = "defi-etapes"; essai.style.width = et.getBoundingClientRect().width + "px";
+    let he = 0;
+    for (const echo of ["spin", "grad"]) { essai.innerHTML = etapes(echo).map(([, l]) => `<span>${l}</span>`).join(""); he = Math.max(he, essai.offsetHeight); }
+    essai.remove();
+    st.style.minHeight = hs + "px"; et.style.minHeight = he + "px";
+  }
+  let largeur = 0;
+  window.addEventListener("resize", () => { const w = UI.$("#story").getBoundingClientRect().width; if (Math.abs(w - largeur) > 0.5) { largeur = w; stabiliser(); } });
+
+  function redraw() {
+    bN.style.visibility = P.mode === "hasard" ? "visible" : "hidden";
+    cp.redraw(); ct.redraw(); cb.redraw(); recit();
+  }
+  calculer(); redraw(); stabiliser(); largeur = UI.$("#story").getBoundingClientRect().width;
+  window.__sims = () => SIMS;
+  window.__etat = (o, temps) => {
+    anim.pause();
+    if (o.mode) { P.mode = o.mode; sM.set(P.mode, true); }
+    if (o.echo) { P.echo = o.echo; sE.set(P.echo, true); }
+    if (o.chaussures != null) { P.ch = !!o.chaussures; cC.set(P.ch, true); }
+    if (o.tribunes != null) { P.trib = !!o.tribunes; cV.set(P.trib, true); }
+    if (o.graine != null) P.graine = o.graine;
+    calculer(); tt = temps == null ? TMAX : temps; sT.set(tt, true); redraw();
+  };
+})();
+</script>
+</body>
+</html>

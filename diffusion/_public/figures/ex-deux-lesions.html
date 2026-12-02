@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Two bright lesions">Deux lésions blanches</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #img { height: 300px; cursor: crosshair; }
+  @media (max-width: 660px) { #img { height: 220px; } }
+</style>
+</head>
+<body>
+<div class="defi-etapes" id="etapes"></div>
+<div id="q1"></div>
+<div class="card" style="margin-top:8px">
+  <div class="plot" id="img"></div>
+  <div class="readout" id="ro"></div>
+</div>
+<div class="controls" id="ctl"></div>
+<div id="qa"></div>
+<div id="qb"></div>
+<div id="q3"></div>
+<div id="sol"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/defi.js"></script>
+<script src="data/cerveau.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // Deux lésions dans la substance blanche : A à gauche de l'image, B à droite (miroir de A).
+  // L'une est un AVC aigu (D réduit, T2 presque normal), l'autre un œdème vasogénique
+  // (D augmenté, T2 très long). Les deux sont blanches à b = 1000 s/mm².
+  // S = DP · e^(−TE/T2) · e^(−bD), TE = 80 ms ; ADC = ln(S(0)/S(b)) / b.
+  const TE = 80, B = 1000, ECH = 2000, R = 3;            // ECH : unités arbitraires de la console
+  const F = DIFF.cerveau(), W = F.w, H = F.h, N = W * H;
+  const les = F.f.les, fB = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const x = i % W, y = (i / W) | 0; fB[i] = les[y * W + (W - 1 - x)]; }
+  const CENTRE = { A: [60, 79], B: [W - 1 - 60, 79] };
+
+  const P = { cas: null, roi: null, choix: null, carte: false, tirage: 0 };
+  function nouveauCas(graine) {
+    if (graine == null) { P.cas = { avc: "B", Davc: 0.40, T2avc: 90, Doed: 1.10, T2oed: 220 }; return; }
+    const r = DEFI.rng(graine);
+    P.cas = { avc: r() < 0.5 ? "A" : "B", Davc: 0.35 + 0.13 * r(), T2avc: 85 + 15 * r(), Doed: 1.0 + 0.35 * r(), T2oed: 190 + 60 * r() };
+  }
+  const tissu = (lettre) => lettre === P.cas.avc ? { DP: 0.72, T2: P.cas.T2avc, D: P.cas.Davc } : { DP: 0.90, T2: P.cas.T2oed, D: P.cas.Doed };
+  const vraiD = (lettre) => tissu(lettre).D;
+
+  let I0, Ib, A, hi0, hiB;
+  function simuler(b, tirage) {
+    const S = {}; for (const k of DIFF.ids) if (k !== "les") S[k] = DIFF.signal(DIFF.T[k], b, TE);
+    const SA = DIFF.signal(tissu("A"), b, TE), SB = DIFF.signal(tissu("B"), b, TE);
+    const sig = 0.004, [nr, ni] = F.bruit[tirage], mag = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      let r = les[i] * SA + fB[i] * SB;
+      const reste = 1 - fB[i];
+      for (const k of DIFF.ids) { if (k === "les") continue; const f = F.f[k][i]; if (f) r += reste * f * S[k]; }
+      mag[i] = Math.hypot(r + sig * nr[i], sig * ni[i]);
+    }
+    return { mag, SA, SB, Ssb: S.sb };
+  }
+  function calc() {
+    I0 = simuler(0, 2 * P.tirage % 4); Ib = simuler(B, (2 * P.tirage + 1) % 4);
+    hi0 = 0.8 * DIFF.T.lcr.DP * Math.exp(-TE / DIFF.T.lcr.T2);
+    hiB = 1.15 * Math.max(Ib.SA, Ib.SB, Ib.Ssb);
+    A = DIFF.carteADC(I0.mag, Ib.mag, B, 0.14 * hi0 / 0.8);
+  }
+  nouveauCas(null); calc();
+  function moyenneROI(img, c) {
+    let s = 0, n = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      if (dx * dx + dy * dy > R * R + 0.5) continue;
+      const x = c[0] + dx, y = c[1] + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      s += img[y * W + x]; n++;
+    }
+    return s / n;
+  }
+
+  // -------------------------------------------------------------- images
+  let rects = [];
+  const cv = UI.canvas("#img", (ctx, w, h) => {
+    const g = 8, cw = (w - 2 * g) / 3, etroit = cw < 175;
+    rects = [];
+    rects.push(DIFF.dessiner(ctx, I0.mag, { x: 0, y: 0, w: cw, h }, { lo: 0, hi: hi0, label: "b = 0", sub: t("pondérée T2", "T2-weighted") }));
+    rects.push(DIFF.dessiner(ctx, Ib.mag, { x: cw + g, y: 0, w: cw, h }, { lo: 0, hi: hiB, label: "b = 1000" + (etroit ? "" : " s/mm²"), sub: etroit ? t("diffusion", "diffusion") : t("pondérée en diffusion", "diffusion-weighted") }));
+    if (P.carte) rects.push(DIFF.dessiner(ctx, A, { x: 2 * (cw + g), y: 0, w: cw, h }, { lo: 0, hi: 3.2, label: t("Carte d'ADC", "ADC map"), sub: etroit ? "0 → 3,2".replace(",", t(",", ".")) : "0 → 3,2 × 10⁻³ mm²/s".replace(",", t(",", ".")) }));
+    else {
+      const lignes = [t("Carte d'ADC", "ADC map"), t("cachée tant que", "hidden until"), t("vous n'avez pas conclu", "you have concluded")];
+      lignes.forEach((s, k) => UI.text(ctx, s, 2 * (cw + g) + cw / 2, h / 2 + (k - 1) * 16, { align: "center", color: UI.css("--muted"), size: 12 }));
+    }
+    for (const r of rects) {
+      const px = (x) => r.x + (x + 0.5) * r.s, py = (y) => r.y + (y + 0.5) * r.s;
+      for (const L of ["A", "B"]) {
+        const [x, y] = CENTRE[L], dx = L === "A" ? -14 : 14;
+        UI.text(ctx, L, px(x) + dx * r.s, py(y) - 12 * r.s, { align: "center", size: 12, weight: "700", color: "#ffd75e", halo: false });
+      }
+      if (P.roi) {
+        ctx.strokeStyle = UI.css("--t-gr"); ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(px(P.roi[0]), py(P.roi[1]), (R + 0.5) * r.s, 0, 2 * Math.PI); ctx.stroke();
+      }
+    }
+  });
+  cv.cv.addEventListener("click", (e) => {
+    const b = cv.cv.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+    for (const r of rects) {
+      if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+        P.roi = [Math.floor((mx - r.x) / r.s), Math.floor((my - r.y) / r.s)];
+        maj(); return;
+      }
+    }
+  });
+
+  // ------------------------------------------------------------ questions
+  const q1 = DEFI.choix("#q1", {
+    question: t("<b>① Prédisez d'abord.</b> Les lésions A et B sont toutes les deux blanches à b = 1000 s/mm². L'une est un AVC aigu, l'autre un œdème. D'après cette image seule, laquelle est l'AVC ?",
+                "<b>① Predict first.</b> Lesions A and B are both bright at b = 1000 s/mm². One is an acute stroke, the other an edema. From this image alone, which one is the stroke?"),
+    options: [["A", "A"], ["B", t("B", "B")], ["?", t("on ne peut pas le dire", "it cannot be told")]],
+    bonne: "?",
+    explication: (v, ok) => ok ? t("Exact. Une lésion peut être blanche à b = 1000 parce que l'eau y diffuse peu, ou parce que son T₂ long lui donnait déjà beaucoup de signal à b = 0. Mesurez maintenant.", "Right. A lesion can be bright at b = 1000 because water diffuses little in it, or because its long T₂ already gave it a lot of signal at b = 0. Now measure.")
+                               : t("Méfiez-vous. Une lésion blanche à b = 1000 peut aussi devoir son signal à un T₂ long. Comparez avec l'image à b = 0, puis mesurez.", "Be careful. A lesion that is bright at b = 1000 can also owe its signal to a long T₂. Compare with the image at b = 0, then measure."),
+    onChoix: (v) => { P.choix = v; maj(); },
+  });
+  const tolOK = (v, vrai) => Math.abs(v - vrai) <= 0.12 * vrai;
+  const repADC = (lettre) => (v) => {
+    const vrai = vraiD(lettre);
+    if (tolOK(v, vrai)) return { ok: true, msg: t(`Oui, environ ${UI.fmt(vrai, 2)} × 10⁻³ mm²/s.`, `Yes, about ${UI.fmt(vrai, 2)} × 10⁻³ mm²/s.`) };
+    if (v > 50) return { ok: false, msg: t("Exprimez l'ADC en 10⁻³ mm²/s. Avec b = 1000 s/mm², c'est simplement ln(S(0)/S(b)).", "Give the ADC in 10⁻³ mm²/s. With b = 1000 s/mm², it is simply ln(S(0)/S(b)).") };
+    return { ok: false, msg: t(`Ce n'est pas la valeur de ${lettre}. Placez la ROI au centre de la lésion ${lettre} et calculez ln(S(0)/S(1000)).`, `That is not the value of ${lettre}. Put the ROI at the centre of lesion ${lettre} and compute ln(S(0)/S(1000)).`) };
+  };
+  const qa = DEFI.reponse("#qa", { label: t("<b>② ADC de la lésion A</b>", "<b>② ADC of lesion A</b>"), unit: "× 10⁻³ mm²/s", verifier: repADC("A"), onVerifie: (ok) => { P.okA = ok; maj(); } });
+  const qb = DEFI.reponse("#qb", { label: t("ADC de la lésion B", "ADC of lesion B"), unit: "× 10⁻³ mm²/s", verifier: repADC("B"), onVerifie: (ok) => { P.okB = ok; maj(); } });
+  let q3;
+  function faitQ3() {
+    UI.$("#q3").innerHTML = "";
+    q3 = DEFI.choix("#q3", {
+      question: t("<b>③ Concluez.</b> Laquelle est l'AVC aigu ?", "<b>③ Conclude.</b> Which one is the acute stroke?"),
+      options: [["A", "A"], ["B", "B"]],
+      bonne: P.cas.avc,
+      explication: (v, ok) => {
+        const avc = P.cas.avc, oed = avc === "A" ? "B" : "A";
+        return ok ? t(`Oui. ${avc} a un ADC bas, sa diffusion est réduite. ${oed} a un ADC plus haut que la substance blanche (0,70). Sa diffusion est augmentée, et il n'est blanc à b = 1000 que grâce à son T₂ long. La carte d'ADC est maintenant affichée.`,
+                          `Yes. ${avc} has a low ADC, its diffusion is reduced. ${oed} has an ADC higher than white matter (0.70). Its diffusion is increased, and it is bright at b = 1000 only because of its long T₂. The ADC map is now displayed.`)
+                  : t(`Non. Comparez les deux ADC à celui de la substance blanche, 0,70. Une diffusion réduite donne un ADC plus bas. La carte d'ADC est maintenant affichée.`, `No. Compare both ADCs with that of white matter, 0.70. Reduced diffusion gives a lower ADC. The ADC map is now displayed.`);
+      },
+      onChoix: () => { P.carte = true; maj(); },
+    });
+  }
+  faitQ3();
+  UI.button("#ctl", t("Nouveau patient", "New patient"), () => {
+    P.tirage++; nouveauCas(1000 + P.tirage); P.carte = false; P.roi = null; P.okA = P.okB = false;
+    qa.reset(); qb.reset(); faitQ3(); calc(); maj();
+  });
+
+  // ------------------------------------------------------------ lecture
+  function maj() {
+    if (P.roi) {
+      const s0 = moyenneROI(I0.mag, P.roi), sb = moyenneROI(Ib.mag, P.roi);
+      const base = t(`ROI en (${P.roi[0]}, ${P.roi[1]}) : S(0) = <b>${UI.fmt(ECH * s0, 0)}</b>, S(1000) = <b>${UI.fmt(ECH * sb, 0)}</b>`, `ROI at (${P.roi[0]}, ${P.roi[1]}): S(0) = <b>${UI.fmt(ECH * s0, 0)}</b>, S(1000) = <b>${UI.fmt(ECH * sb, 0)}</b>`);
+      UI.$("#ro").innerHTML = base + (P.carte ? t(` · ADC = <b>${UI.fmt(DIFF.adc(s0, sb, B), 2)}</b> × 10⁻³ mm²/s`, ` · ADC = <b>${UI.fmt(DIFF.adc(s0, sb, B), 2)}</b> × 10⁻³ mm²/s`) : "");
+    } else {
+      UI.$("#ro").innerHTML = t("Cliquez sur une image pour placer une région d'intérêt (ROI). La console affiche alors le signal moyen de la ROI sur les deux images.", "Click on an image to place a region of interest (ROI). The console then shows the mean signal of the ROI on both images.");
+    }
+    cv.redraw();
+    const e = [t("① Prédire", "① Predict"), t("② Mesurer les ADC", "② Measure the ADCs"), t("③ Conclure", "③ Conclude")];
+    const cur = !P.choix ? 0 : !(P.okA && P.okB) ? 1 : 2;
+    UI.$("#etapes").innerHTML = e.map((x, i) => `<span class="${i === cur ? "on" : ""}">${x}</span>`).join("");
+  }
+  DEFI.solution("#sol", () => {
+    const s = (L) => { const c = CENTRE[L], a = moyenneROI(I0.mag, c), b = moyenneROI(Ib.mag, c); return [UI.fmt(ECH * a, 0), UI.fmt(ECH * b, 0), UI.fmt(Math.log(a / b), 2)]; };
+    const [a0, ab, aD] = s("A"), [b0, bb, bD] = s("B"), avc = P.cas.avc, oed = avc === "A" ? "B" : "A";
+    return t(`Au centre de A, S(0) ≈ ${a0} et S(1000) ≈ ${ab}, donc ADC = ln(${a0}/${ab}) ≈ ${aD} × 10⁻³ mm²/s. Au centre de B, S(0) ≈ ${b0} et S(1000) ≈ ${bb}, donc ADC ≈ ${bD}. La substance blanche est à 0,70. L'AVC est ${avc}, dont la diffusion est réduite. ${oed} est un œdème. Il est blanc à b = 1000 malgré une diffusion rapide, parce qu'il était déjà très brillant à b = 0. C'est l'effet T₂ résiduel.`,
+             `At the centre of A, S(0) ≈ ${a0} and S(1000) ≈ ${ab}, so ADC = ln(${a0}/${ab}) ≈ ${aD} × 10⁻³ mm²/s. At the centre of B, S(0) ≈ ${b0} and S(1000) ≈ ${bb}, so ADC ≈ ${bD}. White matter is at 0.70. The stroke is ${avc}, whose diffusion is reduced. ${oed} is an edema. It is bright at b = 1000 despite fast diffusion, because it was already very bright at b = 0. This is T₂ shine-through.`);
+  });
+
+  maj();
+  window.__etat = (o) => {
+    if (o.roi) P.roi = o.roi;
+    if (o.choix) q1.choisir(o.choix);
+    if (o.carte != null) P.carte = o.carte;
+    maj();
+  };
+})();
+</script>
+</body>
+</html>
