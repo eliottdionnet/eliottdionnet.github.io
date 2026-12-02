@@ -72,7 +72,7 @@
   const T = [0.5, 0.7, 1, 1.5, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100];
   const T_LONG = 50;                       // les points t ≥ 50 ms servent à l'estimation « temps longs »
   const B = 1;                             // b fixé à 1 ms/µm² = 1000 s/mm²
-  // Écart-type de l'ADC calculé entre b = 0 et b : σ ≈ √(1 + e^{2bD}) / (b · SNR)  (annexe B)
+  // Écart-type de l'ADC calculé entre b = 0 et b : σ ≈ √(1 + e^{2bD}) / (b · SNR)  (annexe D)
   const sigma = (D, snr) => Math.sqrt(1 + Math.exp(2 * B * D)) / (B * snr);
 
   // vis : ajustements affichés sur le graphe (chaque situation choisit ceux de sa leçon)
@@ -94,7 +94,7 @@
 
   // ------------------------------------------------------------ ajustements
   // Les deux méthodes traduisent leur résultat en taille avec les formules de deux parois.
-  // (Le modèle complet, la courbe exacte ajustée sur tous les points, est présenté en annexe A.)
+  // (Le modèle complet, la courbe exacte ajustée sur tous les points, est présenté en annexe E.)
   // 1. Temps courts (Mitra, éq. eq-r-court) : régression pondérée D = A + B √t sur t ≤ t_c.
   //    A = D₀,  B = −(4/(3√π)) (S/V) D₀^{3/2}  ⇒  S/V = −3√π B / (4 A^{3/2}),  a = 2/(S/V).
   function ajusteCourt(pts) {
@@ -284,7 +284,7 @@
     if (P.forme === "sphere") {
       const x2 = l0.a * l0.a / 12;
       step = t("Une mesure, deux tailles", "One measurement, two sizes");
-      txt = t(`Dans un tissu, on ne connaît pas la forme des cellules. Ici, les points viennent de sphères de ${UI.fmt(P.a, 0)} µm. La droite violette des temps longs reste dans la bande grise, et ce qu'elle mesure est juste, la variance de la position ⟨x²⟩ = ${UI.fmt(x2, 1)} µm². Pour en faire une taille, il faut choisir une forme. Avec la formule de deux parois, √(12⟨x²⟩) = ${UI.fmt(Math.sqrt(12 * x2), 1)} µm. Avec celle d'une sphère, √(20⟨x²⟩) = ${UI.fmt(Math.sqrt(20 * x2), 1)} µm (en bas, en vert). C'est la même mesure, mais deux tailles, et D(t) ne dit pas quelle forme est la bonne. Cochez aussi les temps courts. Leur droite trouve environ ${UI.fmt(m0 ? m0.a : NaN, 0)} µm pour une autre raison, car la paroi d'une petite sphère est très courbée et fausse la pente dès 0,5 ms. Pour connaître la forme, il faut regarder le signal autrement, c'est l'espace des q, en annexe C.`,
+      txt = t(`Dans un tissu, on ne connaît pas la forme des cellules. Ici, les points viennent de sphères de ${UI.fmt(P.a, 0)} µm. La droite violette des temps longs reste dans la bande grise, et ce qu'elle mesure est juste, la variance de la position ⟨x²⟩ = ${UI.fmt(x2, 1)} µm². Pour en faire une taille, il faut choisir une forme. Avec la formule de deux parois, √(12⟨x²⟩) = ${UI.fmt(Math.sqrt(12 * x2), 1)} µm. Avec celle d'une sphère, √(20⟨x²⟩) = ${UI.fmt(Math.sqrt(20 * x2), 1)} µm (en bas, en vert). C'est la même mesure, mais deux tailles, et D(t) ne dit pas quelle forme est la bonne. Cochez aussi les temps courts. Leur droite trouve environ ${UI.fmt(m0 ? m0.a : NaN, 0)} µm pour une autre raison, car la paroi d'une petite sphère est très courbée et fausse la pente dès 0,5 ms. Pour connaître la forme, il faut regarder le signal autrement, c'est l'espace des q, en annexe F.`,
               `In tissue, the shape of the cells is unknown. Here the points come from spheres ${UI.fmt(P.a, 0)} µm across. The purple long-time line stays inside the grey band, and what it measures is right: the variance of the position, ⟨x²⟩ = ${UI.fmt(x2, 1)} µm². Turning it into a size requires choosing a shape. With the two-wall formula, √(12⟨x²⟩) = ${UI.fmt(Math.sqrt(12 * x2), 1)} µm. With the sphere formula, √(20⟨x²⟩) = ${UI.fmt(Math.sqrt(20 * x2), 1)} µm (bottom, in green). Same measurement, two sizes, and D(t) does not say which shape is right. Tick the short times too. Their line finds about ${UI.fmt(m0 ? m0.a : NaN, 0)} µm for another reason: the wall of a small sphere is strongly curved and spoils the slope from 0.5 ms on. To learn the shape, the signal must be looked at differently: that is part 3.`);
     } else if (m0 && isFinite(m0.a) && Math.abs(m0.a / P.a - 1) > 0.05) {
       step = t("Fenêtre trop large", "Window too wide");
