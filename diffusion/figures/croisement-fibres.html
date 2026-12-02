@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="One bundle or two?">Un faisceau ou deux ?</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #v1, #v2 { height: 250px; } #pb { height: 190px; }
+  .ro2 { font-size: 12px; color: var(--ink2); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .ro2 b { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="controls" id="ctl"></div>
+<div class="grid2">
+  <div class="card">
+    <h4 data-en="One bundle at 45°">Un faisceau à 45°</h4>
+    <div class="plot" id="v1"></div>
+    <div class="ro2" id="r1"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="Two bundles crossing at 90°">Deux faisceaux croisés à 90°</h4>
+    <div class="plot" id="v2"></div>
+    <div class="ro2" id="r2"></div>
+  </div>
+</div>
+<div class="card" style="margin-top:10px">
+  <h4 data-en="ADC measured in each direction, for the two voxels">ADC mesuré dans chaque direction, pour les deux voxels</h4>
+  <div class="plot" id="pb"></div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t, DEG = UI.DEG, R2 = Math.SQRT1_2;
+  // Le piège du chapitre 3. Voxel A : un faisceau (λ∥ = 1,7, λ⊥ = 0,3) tourné de 45° dans le plan
+  // (x, y). Voxel B : deux faisceaux identiques, l'un selon x et l'autre selon y, dont le tenseur moyen
+  // vaut diag(1,0 ; 1,0 ; 0,3), une galette. Selon x, y et z, les deux donnent 1,0, 1,0 et 0,3.
+  const LP = 1.7, LT = 0.3;
+  const VOX = [
+    { id: "a", D: [[1.0, 0.7, 0], [0.7, 1.0, 0], [0, 0, 0.3]], axes: [[R2, R2, 0], [-R2, R2, 0], [0, 0, 1]], l: [LP, LT, LT], fibres: [45] },
+    { id: "b", D: [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 0.3]], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], l: [1.0, 1.0, 0.3], fibres: [0, 90] },
+  ];
+  const DIRS = {
+    xyz: [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]],
+    six: [["1", [R2, R2, 0]], ["2", [R2, -R2, 0]], ["3", [R2, 0, R2]], ["4", [R2, 0, -R2]], ["5", [0, R2, R2]], ["6", [0, R2, -R2]]],
+  };
+  const P = { th: 30, mes: "xyz" };
+  const adc = (D, g) => { let s = 0; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) s += g[i] * D[i][j] * g[j]; return s; };
+  const gth = () => [Math.cos(P.th * DEG), Math.sin(P.th * DEG), 0];
+  // tenseur reconstruit à partir des mesures : x, y, z seulement (diagonal) ou six directions (exact)
+  function estime(v) {
+    if (P.mes === "six") return v.D;
+    return [[adc(v.D, [1, 0, 0]), 0, 0], [0, adc(v.D, [0, 1, 0]), 0], [0, 0, adc(v.D, [0, 0, 1])]];
+  }
+  function faMd(D) {   // FA et MD sans diagonaliser (annexe F)
+    const md = (D[0][0] + D[1][1] + D[2][2]) / 3;
+    let n2 = 0; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) n2 += D[i][j] ** 2;
+    return { md, fa: Math.sqrt(Math.max(0, 1.5 * (1 - 3 * md * md / n2))) };
+  }
+  const col = (id) => UI.css(id === "a" ? "--t-sb" : "--t-sg");
+
+  // ------------------------------------------------------------- contrôles
+  const sTh = UI.slider("#ctl", { label: t("Direction du gradient dans le plan (x, y)", "Gradient direction in the (x, y) plane"), min: 0, max: 180, step: 1, value: P.th, unit: "°", fmt: (v) => UI.fmt(v, 0),
+    onInput: (v) => { P.th = v; redraw(); } });
+  const sM = UI.seg("#ctl", { label: t("La machine mesure selon", "The scanner measures along"), value: P.mes,
+    options: [["xyz", t("x, y et z", "x, y and z")], ["six", t("les six directions", "the six directions")]], onChange: (v) => { P.mes = v; redraw(); } });
+
+  // ------------------------------------------------------------- les deux voxels en 3D
+  let maitre = 0;
+  function dessiner(k) {
+    return (ctx, w, h) => {
+      const v = VUES[k], vox = VOX[k], c = UI.css("--accent");
+      v.begin(ctx, w, h); v.axes({ len: 1.15 });
+      // les fibres, dans le plan (x, y)
+      vox.fibres.forEach((a) => {
+        const u = [Math.cos(a * DEG), Math.sin(a * DEG)], n = [-u[1], u[0]];
+        for (let i = -3; i <= 3; i++) {
+          const o = [n[0] * i * 0.26, n[1] * i * 0.26], L = Math.sqrt(Math.max(0, 0.95 ** 2 - (i * 0.26) ** 2));
+          v.path([[o[0] - u[0] * L, o[1] - u[1] * L, -0.02], [o[0] + u[0] * L, o[1] + u[1] * L, -0.02]], col(vox.id), 1.6, 0.35);
+        }
+      });
+      // ellipsoïde : demi-axes √(λ/3) le long des axes propres
+      const ax = vox.axes, ra = vox.l.map((l) => Math.sqrt(l / 3));
+      const pt = (a, b, cc) => [0, 1, 2].map((i) => a * ra[0] * ax[0][i] + b * ra[1] * ax[1][i] + cc * ra[2] * ax[2][i]);
+      for (let i = -3; i <= 3; i++) {
+        const z = i / 4, r = Math.sqrt(1 - z * z), pts = [];
+        for (let j = 0; j <= 48; j++) { const p = j / 48 * 2 * Math.PI; pts.push(pt(r * Math.cos(p), r * Math.sin(p), z)); }
+        v.path(pts, c, 1, 0.5);
+      }
+      for (let i = 0; i < 8; i++) {
+        const p = i / 8 * Math.PI, pts = [];
+        for (let j = 0; j <= 48; j++) { const q = j / 48 * 2 * Math.PI; pts.push(pt(Math.cos(q) * Math.cos(p), Math.cos(q) * Math.sin(p), Math.sin(q))); }
+        v.path(pts, c, 1, 0.5);
+      }
+      // profil d'ADC dans le plan (x, y), à la même échelle que la tache
+      const pr = [];
+      for (let j = 0; j <= 120; j++) { const q = j / 120 * 2 * Math.PI, g = [Math.cos(q), Math.sin(q), 0], r = adc(vox.D, g) / 3; pr.push([r * g[0], r * g[1], 0]); }
+      v.path(pr, UI.css("--c-rouge"), 2, 1);
+      // directions mesurées par la machine
+      DIRS[P.mes].forEach(([nom, g]) => {
+        const r = adc(vox.D, g) / 3, p = v.P([r * g[0], r * g[1], r * g[2]]);
+        ctx.fillStyle = UI.css("--ink"); ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        UI.text(ctx, nom, p[0] + 6, p[1] - 6, { size: 10.5, weight: "600", color: UI.css("--ink"), halo: true });
+      });
+      // le gradient choisi
+      const g = gth(), r = adc(vox.D, g) / 3;
+      v.vec([1.05 * g[0], 1.05 * g[1], 0], UI.css("--m-sum"), 2.2, 8);
+      const pd = v.P([r * g[0], r * g[1], 0]);
+      ctx.fillStyle = UI.css("--c-rouge"); ctx.strokeStyle = UI.css("--panel"); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(pd[0], pd[1], 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      if (maitre === k) { const o = VUES[1 - k]; o.az = v.az; o.el = v.el; CVS[1 - k].redraw(); }
+    };
+  }
+  const CVS = [UI.canvas("#v1", dessiner(0)), UI.canvas("#v2", dessiner(1))];
+  // vue presque de dessus : le cigare penché et la galette se distinguent au premier coup d'œil
+  const VUES = CVS.map((c) => new UI.View3D(c, { az: -95, el: 62, zoom: 0.4 }));
+  CVS.forEach((c, k) => c.cv.addEventListener("pointerdown", () => { maitre = k; }));
+
+  // ------------------------------------------------------------- les mesures
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const dirs = DIRS[P.mes], n = dirs.length + 1;
+    pb.x = { min: 0, max: n, ticks: [], fmt: () => "" };
+    pb.frame(ctx, w, h);
+    const larg = (pb.R - pb.L) / n, bw = Math.min(24, larg * 0.32);
+    const groupes = dirs.map(([nom, g]) => [nom, VOX.map((v) => adc(v.D, g))]);
+    groupes.push([`θ = ${UI.fmt(P.th, 0)}°`, VOX.map((v) => adc(v.D, gth()))]);
+    groupes.forEach(([nom, vals], gi) => {
+      const x0 = pb.L + larg * gi;
+      UI.text(ctx, nom, x0 + larg / 2, pb.B + 12, { align: "center", size: 11, weight: "600", color: gi === groupes.length - 1 ? UI.css("--c-rouge") : UI.css("--ink2") });
+      vals.forEach((val, j) => {
+        const x = x0 + larg / 2 + (j - 1) * (bw + 3) + 1.5, y = pb.Y(val);
+        ctx.fillStyle = col(VOX[j].id); ctx.fillRect(x, y, bw, pb.B - y);
+        if (bw >= 12) UI.text(ctx, UI.fmt(val, 2), x + bw / 2, y - 7, { align: "center", size: 9.5, color: UI.css("--ink"), halo: true });
+      });
+      if (Math.abs(vals[0] - vals[1]) < 0.005) UI.text(ctx, "=", x0 + larg / 2, pb.T + 10, { align: "center", size: 13, weight: "700", color: UI.css("--muted") });
+    });
+    let xl = pb.L + 4;
+    [[VOX[0], t("un faisceau", "one bundle")], [VOX[1], t("croisement", "crossing")]].forEach(([v, lab]) => {
+      ctx.fillStyle = col(v.id); ctx.fillRect(xl, pb.T + 22, 10, 10);
+      UI.text(ctx, lab, xl + 14, pb.T + 27, { size: 11, color: UI.css("--ink2") });
+      ctx.font = "11px system-ui"; xl += 14 + ctx.measureText(lab).width + 14;
+    });
+  });
+  const pb = new UI.Plot(cb, { x: { min: 0, max: 4 }, y: { min: 0, max: 2, ticks: [0, 0.5, 1, 1.5, 2], label: "ADC" }, pad: { l: 40, r: 8, t: 8, b: 24 } });
+
+  // ------------------------------------------------------------------- récit
+  function redraw() {
+    CVS.forEach((c) => c.redraw()); cb.redraw();
+    VOX.forEach((v, k) => {
+      const vrai = faMd(v.D), est = faMd(estime(v)), g = adc(v.D, gth());
+      UI.$("#r" + (k + 1)).innerHTML = t(
+        `ADC à θ = ${UI.fmt(P.th, 0)}° : <b>${UI.fmt(g, 2)}</b> · MD <b>${UI.fmt(est.md, 2)}</b> · FA calculée <b>${UI.fmt(est.fa, 2)}</b> (vraie ${UI.fmt(vrai.fa, 2)})`,
+        `ADC at θ = ${UI.fmt(P.th, 0)}°: <b>${UI.fmt(g, 2)}</b> · MD <b>${UI.fmt(est.md, 2)}</b> · computed FA <b>${UI.fmt(est.fa, 2)}</b> (true ${UI.fmt(vrai.fa, 2)})`);
+    });
+    const txt = P.mes === "xyz"
+      ? t("Selon x, y et z, les deux voxels donnent exactement 1,00, 1,00 et 0,30. Avec ces trois mesures, la machine les confond. Elle trouve la bonne diffusivité moyenne, 0,77, mais la même FA, 0,48, et prend le faisceau bien ordonné pour un croisement. Le cigare penché du faisceau se projette sur x et sur y comme la galette du croisement. Tournez le gradient. À 45°, le faisceau donne 1,70 et le croisement 1,00. C'est dans les covariances, que trois directions ne voient pas, que se cache la différence.",
+        "Along x, y and z, the two voxels give exactly 1.00, 1.00 and 0.30. With these three measurements, the scanner cannot tell them apart. It finds the right mean diffusivity, 0.77, but the same FA, 0.48, and mistakes the well-ordered bundle for a crossing. The tilted cigar of the bundle projects onto x and y just like the flat cake of the crossing. Turn the gradient. At 45°, the bundle gives 1.70 and the crossing 1.00. The difference hides in the covariances, which three directions do not see.")
+      : t("Avec les six directions, la machine reconstruit le tenseur entier. Les directions 1 et 2, les deux diagonales du plan (x, y), séparent les voxels, 1,70 et 0,30 pour le faisceau, 1,00 et 1,00 pour le croisement. Les directions 3 à 6 donnent encore 0,65 aux deux. La FA du faisceau remonte à 0,80. Celle du croisement reste 0,48, et elle est juste, car le tenseur moyen de deux faisceaux croisés est vraiment une galette. Une FA basse ne veut donc pas forcément dire des fibres abîmées.",
+        "With the six directions, the scanner rebuilds the whole tensor. Directions 1 and 2, the two diagonals of the (x, y) plane, tell the voxels apart, 1.70 and 0.30 for the bundle, 1.00 and 1.00 for the crossing. Directions 3 to 6 still give 0.65 for both. The FA of the bundle goes back up to 0.80. That of the crossing stays at 0.48, and it is right, since the average tensor of two crossing bundles really is a flat cake. A low FA therefore does not necessarily mean damaged fibres.");
+    UI.$("#story").innerHTML = `<span class="step">${P.mes === "xyz" ? t("Trois directions", "Three directions") : t("Six directions", "Six directions")}</span>${txt}`;
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); sTh.set(P.th, true); sM.set(P.mes, true); redraw(); };
+})();
+</script>
+</body>
+</html>

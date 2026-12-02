@@ -7,6 +7,10 @@
    ========================================================================== */
 figure[class*="fig-"] .relative.inline-block { padding-bottom: 0 !important; }
 figure[class*="fig-"] iframe { border-radius: 10px; }
+/* Sur un téléphone, le titre du site passe sur deux lignes au lieu d'élargir toute la page. */
+@media (max-width: 500px) {
+  .myst-home-link span { white-space: normal; display: block; max-width: 9.5rem; line-height: 1.15; font-size: 0.9rem; }
+}
 
 figure.fig-irm-diffusion .relative.inline-block { height: 652px !important; }
 figure.fig-irm-diffusion-intro .relative.inline-block { height: 491px !important; }
@@ -45,6 +49,9 @@ figure.fig-ex-reglage-sequence .relative.inline-block { height: 981px !important
 figure.fig-ex-deux-lesions .relative.inline-block { height: 914px !important; }
 figure.fig-ex-directions-tenseur .relative.inline-block { height: 949px !important; }
 figure.fig-coureurs-piste .relative.inline-block { height: 1071px !important; }
+figure.fig-planche-galton .relative.inline-block { height: 929px !important; }
+figure.fig-lampe-vitre .relative.inline-block { height: 895px !important; }
+figure.fig-croisement-fibres .relative.inline-block { height: 856px !important; }
 
 @media (max-width: 639px) {
   figure.fig-irm-diffusion .relative.inline-block { height: 831px !important; }
@@ -84,4 +91,7 @@ figure.fig-coureurs-piste .relative.inline-block { height: 1071px !important; }
   figure.fig-ex-deux-lesions .relative.inline-block { height: 1263px !important; }
   figure.fig-ex-directions-tenseur .relative.inline-block { height: 1680px !important; }
   figure.fig-coureurs-piste .relative.inline-block { height: 1650px !important; }
+  figure.fig-planche-galton .relative.inline-block { height: 1140px !important; }
+  figure.fig-lampe-vitre .relative.inline-block { height: 1423px !important; }
+  figure.fig-croisement-fibres .relative.inline-block { height: 1401px !important; }
 }

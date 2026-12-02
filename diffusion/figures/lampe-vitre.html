@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="The lamp and the window">La lampe et la vitre</title>
+<link rel="stylesheet" href="lib/style.css">
+<style>
+  #ps { height: 250px; } #pb { height: 200px; } #pc { height: 200px; }
+</style>
+</head>
+<body>
+<div class="presets" id="pre"><span class="lab" data-en="Guided tour:">Parcours guidé :</span></div>
+<div class="controls" id="ctl"></div>
+<div class="card">
+  <h4 data-en="Each tissue is a lamp (S₀) behind a tinted window (e^(−bD)). The diffusion image shows the light that gets through.">Chaque tissu est une lampe (S₀) derrière une vitre teintée (e^(−bD)). L'image de diffusion montre la lumière qui passe.</h4>
+  <div class="plot" id="ps"></div>
+</div>
+<div class="grid2" style="margin-top:10px">
+  <div class="card">
+    <h4 data-en="Relative to white matter">Par rapport à la substance blanche</h4>
+    <div class="plot" id="pb"></div>
+  </div>
+  <div class="card">
+    <h4 data-en="The trap as b increases">Le piège quand b augmente</h4>
+    <div class="plot" id="pc"></div>
+  </div>
+</div>
+<div class="story" id="story"></div>
+<script src="lib/ui.js"></script>
+<script src="lib/diff.js"></script>
+<script>
+(function () {
+  const t = UI.t;
+  // L'analogie du chapitre 2. Le signal de diffusion est le produit de deux facteurs (équation du
+  // signal complet) : S₀ = DP·e^(−TE/T₂), la lampe, et e^(−bD), la vitre. Les tissus sont ceux du
+  // cerveau simulé (diff.js) : substance blanche, AVC aigu, œdème vasogénique.
+  const TISSUS = [
+    { id: "sb", nom: t("Substance blanche", "White matter"), court: t("SB", "WM"), p: DIFF.T.sb },
+    { id: "avc", nom: t("AVC aigu", "Acute stroke"), court: t("AVC", "Stroke"), p: DIFF.LESIONS.avc },
+    { id: "oed", nom: t("Œdème vasogénique", "Vasogenic edema"), court: t("Œdème", "Edema"), p: DIFF.LESIONS.oedeme },
+  ];
+  const P = { TE: 80, b: 1000 };
+  let etape = 0;
+  const lampe = (p) => p.DP * Math.exp(-P.TE / p.T2);
+  const vitre = (p, b = P.b) => Math.exp(-b * p.D * 1e-3);
+  const signal = (p, b = P.b) => lampe(p) * vitre(p, b);
+  const f2 = (v) => UI.fmt(v, 2);
+  const col = (id) => UI.css(id === "avc" ? "--t-les" : id === "oed" ? "--t-gr" : "--t-sb");
+
+  // ------------------------------------------------------------- contrôles
+  const PRESETS = [
+    [t("① Le calcul du texte", "① The calculation in the text"), { TE: 80, b: 1000 }],
+    [t("② Sans gradient", "② No gradient"), { TE: 80, b: 0 }],
+    [t("③ TE plus long", "③ Longer TE"), { TE: 120, b: 1000 }],
+    [t("④ b plus fort", "④ Higher b"), { TE: 80, b: 2500 }],
+  ];
+  const btns = PRESETS.map(([lab, o], i) => UI.button("#pre", lab, () => { Object.assign(P, o); sTE.set(P.TE, true); sB.set(P.b, true); etape = i + 1; redraw(); }, "btn"));
+  const sTE = UI.slider("#ctl", { label: t("Temps d'écho TE", "Echo time TE"), min: 40, max: 150, step: 1, value: P.TE, unit: "ms", fmt: (v) => UI.fmt(v, 0),
+    onInput: (v) => { P.TE = v; etape = 0; redraw(); } });
+  const sB = UI.slider("#ctl", { label: t("Valeur de b", "b-value"), min: 0, max: 3000, step: 50, value: P.b, unit: "s/mm²", fmt: (v) => UI.fmt(v, 0),
+    onInput: (v) => { P.b = v; etape = 0; redraw(); } });
+
+  // ------------------------------------------------------------- la scène
+  const cs = UI.canvas("#ps", (ctx, w, h) => {
+    const cw = w / 3, etroit = cw < 150, smax = Math.max(...TISSUS.map((x) => signal(x.p)));
+    const encre = UI.css("--ink"), gris = UI.css("--ink2"), pale = UI.css("--muted");
+    TISSUS.forEach((ti, i) => {
+      const p = ti.p, cx = cw * i + cw / 2, L = lampe(p), T = vitre(p), S = L * T;
+      const eclat = Math.min(1, L / 0.9), r = Math.max(9, Math.min(20, cw * 0.12));
+      const yL = 62, yV = 128, hV = 14, yP = 176, cote = Math.max(26, Math.min(40, cw * 0.24));
+      UI.text(ctx, etroit ? ti.court : ti.nom, cx, 12, { align: "center", size: 12.5, weight: "600", color: col(ti.id) });
+      if (!etroit) UI.text(ctx, t(`DP ${f2(p.DP)} · T₂ ${p.T2} ms · D ${f2(p.D)}`, `PD ${f2(p.DP)} · T₂ ${p.T2} ms · D ${f2(p.D)}`), cx, 28, { align: "center", size: 10.5, color: pale });
+      // faisceau : plein avant la vitre, atténué après
+      const fais = (y0, y1, a0, a1, alpha) => {
+        ctx.fillStyle = `rgba(255, 205, 80, ${alpha})`;
+        ctx.beginPath(); ctx.moveTo(cx - a0, y0); ctx.lineTo(cx + a0, y0); ctx.lineTo(cx + a1, y1); ctx.lineTo(cx - a1, y1); ctx.closePath(); ctx.fill();
+      };
+      const lv = Math.min(cw * 0.36, 56);
+      fais(yL + r, yV, r * 0.8, lv * 0.75, 0.45 * eclat);
+      fais(yV + hV, yP, lv * 0.75, cote + 4, 0.45 * eclat * T);
+      // la lampe
+      const g = ctx.createRadialGradient(cx, yL, 0, cx, yL, r * (1 + 1.4 * eclat));
+      g.addColorStop(0, `rgba(255, 228, 120, ${0.25 + 0.75 * eclat})`); g.addColorStop(0.55, `rgba(255, 200, 70, ${0.55 * eclat})`); g.addColorStop(1, "rgba(255, 200, 70, 0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, yL, r * (1 + 1.4 * eclat), 0, 2 * Math.PI); ctx.fill();
+      ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, yL, r, 0, 2 * Math.PI); ctx.stroke();
+      ctx.fillStyle = UI.css("--axis"); ctx.fillRect(cx - r * 0.35, yL - r - 6, r * 0.7, 6);
+      UI.text(ctx, "S₀ = " + f2(L), etroit ? cx : cx + r + 6, etroit ? yL + r + 10 : yL, { align: etroit ? "center" : "left", size: 11, color: encre, halo: true });
+      // la vitre
+      ctx.fillStyle = "rgba(150, 200, 235, 0.25)"; ctx.fillRect(cx - lv, yV, 2 * lv, hV);
+      ctx.fillStyle = `rgba(20, 28, 45, ${0.9 * (1 - T)})`; ctx.fillRect(cx - lv, yV, 2 * lv, hV);
+      ctx.strokeStyle = gris; ctx.lineWidth = 1.5; ctx.strokeRect(cx - lv, yV, 2 * lv, hV);
+      UI.text(ctx, (etroit ? "" : "e^(−bD) = ") + f2(T), cx, yV + hV + 11, { align: "center", size: 11, color: encre, halo: true });
+      // ce que voit l'IRM : l'image de diffusion (fenêtrée sur le plus brillant) et la carte d'ADC
+      const pix = (x, v, lab, val) => {
+        const gv = Math.round(255 * Math.max(0, Math.min(1, v)));
+        ctx.fillStyle = `rgb(${gv},${gv},${gv})`; ctx.fillRect(x, yP + 8, cote, cote);
+        ctx.strokeStyle = UI.css("--axis"); ctx.lineWidth = 1; ctx.strokeRect(x, yP + 8, cote, cote);
+        UI.text(ctx, val, x + cote / 2, yP + cote + 18, { align: "center", size: 10.5, color: encre });
+        if (!etroit) UI.text(ctx, lab, x + cote / 2, yP + cote + 31, { align: "center", size: 10, color: pale });
+      };
+      const ecart = etroit ? 4 : 10;
+      pix(cx - cote - ecart / 2, P.b > 0 ? S / smax : L / Math.max(...TISSUS.map((x) => lampe(x.p))), P.b > 0 ? t("diffusion", "diffusion") : "b = 0", f2(S));
+      pix(cx + ecart / 2, p.D / 1.2, "ADC", f2(p.D));
+    });
+    if (etroit) UI.text(ctx, t("carrés : à gauche l'image de diffusion, à droite la carte d'ADC", "squares: diffusion image on the left, ADC map on the right"), w / 2, h - 7,
+      { align: "center", size: 10, color: UI.css("--muted") });
+  });
+
+  // ------------------------------------------------------- les rapports
+  const cb = UI.canvas("#pb", (ctx, w, h) => {
+    const sb = TISSUS[0].p, les = TISSUS.slice(1);
+    const groupes = [
+      [t("lampe", "lamp"), (p) => lampe(p) / lampe(sb)],
+      [t("vitre", "window"), (p) => vitre(p) / vitre(sb)],
+      [t("image", "image"), (p) => signal(p) / signal(sb)],
+      ["ADC", (p) => p.D / sb.D],
+    ];
+    const vals = groupes.map(([, f]) => les.map((x) => f(x.p)));
+    const vmax = Math.max(2.6, ...vals.flat()) * 1.12;
+    pb.y = { min: 0, max: vmax, ticks: UI.ticks(0, vmax, 4), label: t("rapport", "ratio") };
+    pb.x = { min: 0, max: 4, ticks: [], fmt: () => "" };
+    pb.frame(ctx, w, h);
+    const larg = (pb.R - pb.L) / 4;
+    pb.hline(1, { color: UI.css("--t-sb"), width: 1.5, dash: [5, 4] });
+    groupes.forEach(([lab], gi) => {
+      const x0 = pb.L + larg * gi;
+      UI.text(ctx, lab, x0 + larg / 2, pb.B + 12, { align: "center", size: 11, color: UI.css("--ink2") });
+      les.forEach((ti, j) => {
+        const v = vals[gi][j], bw = Math.min(26, larg * 0.32), x = x0 + larg / 2 + (j - 1) * (bw + 3) + 1.5, y = pb.Y(v);
+        ctx.fillStyle = col(ti.id); ctx.fillRect(x, y, bw, pb.B - y);
+        UI.text(ctx, f2(v), x + bw / 2, y - 7, { align: "center", size: 10, color: UI.css("--ink"), halo: true });
+      });
+    });
+    // légende, avec le trait de la substance blanche (rapport 1)
+    let xl = pb.L + 4;
+    les.forEach((ti) => {
+      ctx.fillStyle = col(ti.id); ctx.fillRect(xl, pb.T + 2, 10, 10);
+      UI.text(ctx, ti.court, xl + 14, pb.T + 7, { size: 11, color: UI.css("--ink2") });
+      ctx.font = "11px system-ui"; xl += 14 + ctx.measureText(ti.court).width + 14;
+    });
+    ctx.strokeStyle = UI.css("--t-sb"); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(xl, pb.T + 7); ctx.lineTo(xl + 16, pb.T + 7); ctx.stroke(); ctx.setLineDash([]);
+    UI.text(ctx, t("SB = 1", "WM = 1"), xl + 20, pb.T + 7, { size: 11, color: UI.css("--ink2") });
+  });
+  const pb = new UI.Plot(cb, { x: { min: 0, max: 4 }, y: { min: 0, max: 3 }, pad: { l: 40, r: 8, t: 8, b: 26 } });
+
+  // ------------------------------------------------------- le piège selon b
+  const cc = UI.canvas("#pc", (ctx, w, h) => {
+    const sb = TISSUS[0].p;
+    pc.frame(ctx, w, h);
+    pc.hline(1, { color: UI.css("--t-sb"), width: 1.5, dash: [5, 4] });
+    TISSUS.slice(1).forEach((ti) => {
+      pc.func((b) => signal(ti.p, b) / signal(sb, b), { color: col(ti.id), width: 2.4 });
+      pc.func(() => ti.p.D / sb.D, { color: col(ti.id), width: 1.2, dash: [3, 3], alpha: 0.8 });
+      pc.dot(P.b, signal(ti.p) / signal(sb), { color: col(ti.id) });
+    });
+    pc.vline(P.b, { color: UI.css("--ink2"), width: 1 });
+    // b où l'œdème cesse d'être plus brillant que la substance blanche
+    const oed = TISSUS[2].p, r0 = lampe(oed) / lampe(sb), pente = (oed.D - sb.D) * 1e-3;
+    const bx = Math.log(r0) / pente;
+    if (bx > 0 && bx < 3000) {
+      pc.dot(bx, 1, { color: UI.css("--panel"), r: 3.5 });
+      pc.label(bx, 1, "b = " + UI.fmt(Math.round(bx / 10) * 10, 0), { align: "center", dy: 14, size: 10.5, color: col("oed") });
+    }
+    UI.text(ctx, t("trait plein : image · tirets : carte d'ADC", "solid: image · dashed: ADC map"), pc.R, pc.T + 6, { align: "right", size: 10, color: UI.css("--muted"), halo: true });
+  });
+  const pc = new UI.Plot(cc, { x: { min: 0, max: 3000, ticks: [0, 1000, 2000, 3000], label: t("b (s/mm²)", "b (s/mm²)") },
+    y: { min: 0, max: 3.5, ticks: [0, 1, 2, 3], label: t("rapport à la SB", "ratio to WM") }, pad: { l: 40, r: 20, t: 8, b: 34 } });
+
+  // ------------------------------------------------------------------- récit
+  function recit() {
+    const sb = TISSUS[0].p, a = TISSUS[1].p, o = TISSUS[2].p;
+    const ra = signal(a) / signal(sb), ro = signal(o) / signal(sb), la = lampe(a) / lampe(sb), lo = lampe(o) / lampe(sb);
+    const bx = Math.log(lo) / ((o.D - sb.D) * 1e-3);
+    let step, txt;
+    if (P.b === 0) {
+      step = t("Sans gradient", "No gradient");
+      txt = t(`Sans gradient, il n'y a pas de vitre, et l'on ne voit que les lampes. C'est l'image pondérée en T₂. L'œdème, avec son T₂ de 220 ms, y est ${f2(lo)} fois plus brillant que la substance blanche, et l'AVC seulement ${f2(la)} fois. Les cartes d'ADC, à droite de chaque colonne, ne changent pas, car elles ne regardent que la vitre.`,
+        `Without a gradient, there is no window, and only the lamps are seen. This is the T₂-weighted image. The edema, with its T₂ of 220 ms, is ${f2(lo)} times brighter than white matter, and the stroke only ${f2(la)} times. The ADC maps, on the right of each column, do not change, since they only look at the window.`);
+    } else {
+      step = `TE = ${UI.fmt(P.TE, 0)} ms, b = ${UI.fmt(P.b, 0)} s/mm²`;
+      txt = t(`Sur l'image de diffusion, le signal de l'AVC vaut ${f2(ra)} fois celui de la substance blanche, et celui de l'œdème ${f2(ro)} fois. `,
+        `On the diffusion image, the signal of the stroke is ${f2(ra)} times that of white matter, and the signal of the edema ${f2(ro)} times. `);
+      if (ro > 1) txt += t(`Pourtant leurs vitres sont opposées. Celle de l'AVC est plus claire que celle de la substance blanche (${f2(vitre(a) / vitre(sb))}), celle de l'œdème plus sombre (${f2(vitre(o) / vitre(sb))}). L'œdème brille quand même, parce que sa lampe est ${f2(lo)} fois plus puissante. C'est l'effet T₂ résiduel. `,
+        `Yet their windows are opposite. The stroke's is lighter than that of white matter (${f2(vitre(a) / vitre(sb))}), the edema's darker (${f2(vitre(o) / vitre(sb))}). The edema shines anyway, because its lamp is ${f2(lo)} times more powerful. This is the T₂ shine-through. `);
+      else txt += t(`Avec ce b, la vitre de l'œdème est assez sombre pour compenser sa lampe, et il devient plus sombre que la substance blanche. Le piège disparaît, mais le signal de tous les tissus a beaucoup baissé. `,
+        `With this b, the edema's window is dark enough to make up for its lamp, and it becomes darker than white matter. The trap disappears, but the signal of every tissue has dropped a lot. `);
+      txt += bx < 3000
+        ? t(`À ce TE, l'œdème ne passe sous la substance blanche qu'au-delà de b = ${UI.fmt(Math.round(bx / 10) * 10, 0)} s/mm². `, `At this TE, the edema only falls below white matter beyond b = ${UI.fmt(Math.round(bx / 10) * 10, 0)} s/mm². `)
+        : t("À ce TE, l'œdème reste plus brillant que la substance blanche jusqu'à b = 3000 s/mm². ", "At this TE, the edema stays brighter than white matter up to b = 3000 s/mm². ");
+      txt += t("La carte d'ADC ne dépend ni de TE ni de b. L'AVC y est sombre et l'œdème clair.", "The ADC map depends neither on TE nor on b. The stroke is dark on it and the edema light.");
+    }
+    UI.$("#story").innerHTML = `<span class="step">${step}</span>${txt}`;
+  }
+  function redraw() {
+    btns.forEach((bt, i) => bt.classList.toggle("on", etape === i + 1));
+    cs.redraw(); cb.redraw(); cc.redraw(); recit();
+  }
+  redraw();
+  window.__etat = (o) => { Object.assign(P, o); sTE.set(P.TE, true); sB.set(P.b, true); etape = 0; redraw(); };
+})();
+</script>
+</body>
+</html>

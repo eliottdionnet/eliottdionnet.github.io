@@ -114,9 +114,11 @@
     btns.forEach((b, i) => b.classList.toggle("on", etape === i + 1));
     const rap = P.b < 50 ? I0.S.les / I0.S.sb : Ib.S.les / Ib.S.sb, rap0 = I0.S.les / I0.S.sb;
     const avec = INTRO ? (P.b > 0 ? L.aB + " " + t("gradients", "gradients") : L.aZero) : t("à b = ", "at b = ") + UI.fmt(P.b, 0);
-    UI.$("#ro").innerHTML = t(
-      `Signal lésion / substance blanche : <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · il reste ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)} % du signal de la SB et ${UI.fmt(100 * DIFF.att(P.b, 3), 1)} % de celui du LCR`,
-      `Lesion / white matter signal: <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)}% of the WM signal and ${UI.fmt(100 * DIFF.att(P.b, 3), 1)}% of the CSF signal remain`);
+    // sans gradient, un seul rapport : le répéter ne dirait rien de plus
+    UI.$("#ro").innerHTML = P.b < 50
+      ? t(`Signal lésion / substance blanche : <b>${f2(rap0)}</b> ${L.aZero}`, `Lesion / white matter signal: <b>${f2(rap0)}</b> ${L.aZero}`)
+      : t(`Signal lésion / substance blanche : <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · il reste ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)} % du signal de la SB et ${UI.fmt(100 * DIFF.att(P.b, 3), 1)} % de celui du LCR`,
+        `Lesion / white matter signal: <b>${f2(rap0)}</b> ${L.aZero}, <b>${f2(rap)}</b> ${avec} · ${UI.fmt(100 * DIFF.att(P.b, 0.7), 0)}% of the WM signal and ${UI.fmt(100 * DIFF.att(P.b, 3), 1)}% of the CSF signal remain`);
     let step, txt;
     if (P.b < 50) {
       step = INTRO ? t("Gradients éteints", "Gradients off") : "b = 0";
